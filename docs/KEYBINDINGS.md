@@ -26,8 +26,13 @@ r Navigation, f Fittings, s Skills, w Wallet, q Missions, a AI advisor, and
 
 Command and search modes provide insertion, Backspace/Delete, arrows,
 Home/End, Up/Down history, Enter to submit, and Esc to cancel. Insert and
-Visual are represented by the independent modal engine for future workflows;
-M001 does not bind entry into them.
+Visual are represented by the independent modal engine for future workflows.
 
 Commands: :help, :help ask, page commands, :ask, :research, :chat,
 :ai cancel, :ai usage, :ai new, :ai status, :set theme NAME, and :q.
+
+Public data: `:status`, `:system <name>`, `:system info`, `:intel [system]`,
+`:market [item]`, `:region <name>`, `:route <destination>`,
+`:route <origin> <destination>`, `:refresh [status|intel|market]`,
+`:cache status`, `:cache clear`, and `:esi status`. Destructive clearing
+requires `:cache clear confirm`.

@@ -27,6 +27,39 @@ pub struct AiConfig {
     pub max_output_bytes: usize,
     pub web_search: Option<bool>,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EsiSettings {
+    pub base_url: String,
+    pub sde_base_url: String,
+    pub compatibility_date: String,
+    pub user_agent: String,
+    pub connect_timeout_seconds: u64,
+    pub request_timeout_seconds: u64,
+    pub max_concurrency: usize,
+    pub max_retries: u8,
+    pub context_enabled: bool,
+    pub context_max_bytes: usize,
+}
+impl Default for EsiSettings {
+    fn default() -> Self {
+        Self {
+            base_url: "https://esi.evetech.net".into(),
+            sde_base_url: "https://sde.evetech.net/tranquility/latest".into(),
+            compatibility_date: "2026-11-19".into(),
+            user_agent: format!(
+                "EVENTUALLY/{} (public ESI client)",
+                env!("CARGO_PKG_VERSION")
+            ),
+            connect_timeout_seconds: 5,
+            request_timeout_seconds: 20,
+            max_concurrency: 4,
+            max_retries: 3,
+            context_enabled: true,
+            context_max_bytes: 4096,
+        }
+    }
+}
 impl Default for AiConfig {
     fn default() -> Self {
         Self {
@@ -69,6 +102,7 @@ pub struct Config {
     pub theme: ThemeConfig,
     pub keybindings: BTreeMap<String, String>,
     pub ai: AiConfig,
+    pub esi: EsiSettings,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -78,6 +112,7 @@ impl Default for Config {
             theme: ThemeConfig::default(),
             keybindings: BTreeMap::new(),
             ai: AiConfig::default(),
+            esi: EsiSettings::default(),
         }
     }
 }
@@ -122,6 +157,16 @@ impl Config {
                 "output limits are inconsistent".into(),
             ));
         }
+        if self.esi.max_concurrency == 0 || self.esi.request_timeout_seconds == 0 {
+            return Err(ConfigError::Validation(
+                "ESI concurrency and request timeout must be positive".into(),
+            ));
+        }
+        if self.esi.context_max_bytes < 256 {
+            return Err(ConfigError::Validation(
+                "ESI AI context limit must be at least 256 bytes".into(),
+            ));
+        }
         Ok(())
     }
     pub fn leader_char(&self) -> char {
@@ -148,6 +193,9 @@ impl Config {
         ProjectDirs::from("net", "eventually", "eventually")
             .map(|d| d.state_dir().unwrap_or(d.data_local_dir()).to_owned())
             .ok_or(ConfigError::NoProjectDirs)
+    }
+    pub fn database_path() -> Result<PathBuf, ConfigError> {
+        Ok(Self::cache_dir()?.join("esi-cache.sqlite3"))
     }
 }
 

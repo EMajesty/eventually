@@ -18,5 +18,17 @@ max_output_bytes = 2097152
 # reasoning_effort = "medium"
 # web_search = true
 
+[esi]
+base_url = "https://esi.evetech.net"
+sde_base_url = "https://sde.evetech.net/tranquility/latest"
+compatibility_date = "2026-11-19"
+user_agent = "EVENTUALLY/0.1.0 (replace with a contact URL or email)"
+connect_timeout_seconds = 5
+request_timeout_seconds = 20
+max_concurrency = 4
+max_retries = 3
+context_enabled = true
+context_max_bytes = 4096
+
 [keybindings]
 # "normal.z" = "dashboard"

@@ -12,6 +12,19 @@ the tolerant external protocol boundary and interchangeable asynchronous
 backends. eventually-tui coordinates effects and renders state without I/O.
 eventually-cli composes the binary and implements headless commands.
 
+eventually-esi owns typed external HTTP models and the public protocol
+boundary. Its reusable client applies compatibility headers, timeouts,
+bounded concurrency, per-key coalescing, cache-aware conditional requests,
+pagination, throttling, and retry policy. Static universe/type records use
+official SDE HTTP after retirement from current ESI. eventually-storage owns
+embedded SQLx migrations and SQLite persistence. Core remains independent of
+HTTP, SQL, and Ratatui.
+
+Public effects run as Tokio tasks and report typed events through a bounded
+channel. Rendering only reads `PublicDataState`, so resize events do not
+restart requests. Per-resource locks plus fresh-cache checks prevent refresh
+storms. The cache retains one current response per request, not history.
+
 ## Adaptive layout contract
 
 eventually-tui/src/layout.rs is the only source of global breakpoints.
@@ -55,6 +68,7 @@ inherits the caller's runtime PATH. Missing executables are explicit failures,
 never a reason to synthesize a mock answer. The advisor displays the selected
 backend.
 
-M001 contains placeholders for unimplemented pages and synthetic data only in
-explicit demo mode. ESI, SSO, static universe data, market/mining engines, and
-game automation are intentionally absent.
+M002 provides public status, planning-system selection, activity metrics,
+basic market browsing, routes, freshness state, and bounded AI context. SSO,
+private character data, full SDE ingestion, analytics engines, and game
+automation remain intentionally absent.

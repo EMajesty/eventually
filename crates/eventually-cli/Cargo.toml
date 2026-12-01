@@ -15,6 +15,8 @@ clap.workspace = true
 crossterm.workspace = true
 eventually-ai = { path = "../eventually-ai" }
 eventually-core = { path = "../eventually-core" }
+eventually-esi = { path = "../eventually-esi" }
+eventually-storage = { path = "../eventually-storage" }
 eventually-tui = { path = "../eventually-tui" }
 tokio.workspace = true
 tracing.workspace = true

@@ -1,5 +1,5 @@
 use crate::{App, ChatMessage, LayoutClass, MIN_HEIGHT, MIN_WIDTH};
-use eventually_core::{AiActivity, Mode, Page};
+use eventually_core::{AiActivity, Freshness, Mode, Page};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -54,12 +54,15 @@ fn header(frame: &mut Frame, area: Rect, app: &App) {
 fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
     match app.state.page {
         Page::Dashboard => dashboard(frame, area, app, class),
+        Page::Intelligence => intelligence(frame, area, app, class),
+        Page::Market => market(frame, area, app, class),
+        Page::Navigation => navigation(frame, area, app, class),
         Page::Advisor => advisor(frame, area, app),
         Page::Help => frame.render_widget(Paragraph::new(
             "NORMAL  j/k move · gg/G ends · Ctrl+d/u half page\n        h/l or Tab panels · / search · : command\n        Space leader · ? help · Esc normal\n\nCOMMAND :ask <prompt> · :research <prompt> · :ai cancel\n        :dashboard · :market · :mining · :intel · :route\n        :fit · :skills · :wallet · :missions · :q"
         ).wrap(Wrap { trim: false }).scroll((app.state.scroll, 0)), area),
         page => frame.render_widget(Paragraph::new(format!(
-            "{}\n\nNot implemented in M001. No live data is shown.", page.title()
+            "{}\n\nNot implemented in M002. No live data is shown.", page.title()
         )).wrap(Wrap { trim: false }), area),
     }
 }
@@ -228,7 +231,7 @@ fn dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
     let telemetry = if app.state.demo {
         "Ship       Venture\nSystem     Jita (synthetic)\nSecurity   0.9"
     } else {
-        "No telemetry connected.\nUse --demo for synthetic data."
+        return public_dashboard(frame, area, app, class);
     };
     let operations = if app.state.demo {
         "Cargo      1,842 / 5,000 m³\nISK/hr     4.2 M (estimate)"
@@ -265,6 +268,183 @@ fn dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
             .wrap(Wrap { trim: false }),
         columns[1],
     );
+}
+
+fn public_dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let p = &app.state.public;
+    let server = format!(
+        "Tranquility\nStatus     {}\nPlayers    {}\nVersion    {}\nFreshness  {}",
+        p.connectivity,
+        p.players
+            .map_or_else(|| "UNAVAILABLE".into(), |x| x.to_string()),
+        p.server_version.as_deref().unwrap_or("UNAVAILABLE"),
+        freshness_label(p.freshness)
+    );
+    let operations = format!(
+        "ESI requests  {}\nCache entries {}\nLast sync     {}\nPlanning      {}\nCharacter     authentication not configured (M003)",
+        p.active_requests,
+        p.cache_entries,
+        p.last_sync
+            .map_or_else(|| "never".into(), |x| format!("unix {x}")),
+        p.selected_system.as_deref().unwrap_or("not selected")
+    );
+    panels(
+        frame,
+        area,
+        class,
+        &server,
+        &operations,
+        (" server ", " data "),
+        app.state.scroll,
+    );
+}
+
+fn intelligence(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let p = &app.state.public;
+    let identity = format!(
+        "System      {}\nSecurity    {}\nRegion      {}\nConstellation {}",
+        p.selected_system.as_deref().unwrap_or("UNAVAILABLE"),
+        p.security_status
+            .map_or_else(|| "UNAVAILABLE".into(), |x| format!("{x:.2}")),
+        p.region.as_deref().unwrap_or("UNAVAILABLE"),
+        p.constellation.as_deref().unwrap_or("UNAVAILABLE")
+    );
+    let activity = format!(
+        "Ship kills  {}\nPod kills   {}\nNPC kills   {}\nJumps       {}\n{}\n\nKills and jumps are ESI reporting-window totals. Zero kills do not prove safety.",
+        optional(p.ship_kills),
+        optional(p.pod_kills),
+        optional(p.npc_kills),
+        optional(p.jumps),
+        freshness_label(p.freshness)
+    );
+    panels(
+        frame,
+        area,
+        class,
+        &identity,
+        &activity,
+        (" system ", " public activity "),
+        app.state.scroll,
+    )
+}
+
+fn market(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let p = &app.state.public;
+    let item = format!(
+        "Item       {}\nRegion     {}\nReference  {}\n{}",
+        p.selected_item.as_deref().unwrap_or("UNAVAILABLE"),
+        p.selected_region.as_deref().unwrap_or("UNAVAILABLE"),
+        p.reference_price.map_or_else(
+            || "UNAVAILABLE".into(),
+            |x| format!("{x:.2} ISK (global reference)")
+        ),
+        freshness_label(p.freshness)
+    );
+    let orders = format!(
+        "Best buy   {}\nBest sell  {}\nSpread     {}\n\nFirst page only; not a complete regional view. Buy-order reach and accessibility are not assumed.",
+        order(p.best_buy),
+        order(p.best_sell),
+        match (p.best_buy, p.best_sell) {
+            (Some((b, _, _)), Some((s, _, _))) => format!("{:.2} ISK", s - b),
+            _ => "UNAVAILABLE".into(),
+        }
+    );
+    panels(
+        frame,
+        area,
+        class,
+        &item,
+        &orders,
+        (" selection ", " orders "),
+        app.state.scroll,
+    )
+}
+
+fn navigation(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let p = &app.state.public;
+    let summary = format!(
+        "Origin      {}\nDestination {}\nPreference  shortest\nJumps       {}\n{}",
+        p.selected_system.as_deref().unwrap_or("UNAVAILABLE"),
+        p.route_destination.as_deref().unwrap_or("UNAVAILABLE"),
+        p.route.len().saturating_sub(1),
+        freshness_label(p.freshness)
+    );
+    let route = if p.route.is_empty() {
+        "Use :route <destination> after selecting a planning system.".into()
+    } else {
+        format!(
+            "{}\n\nSystem IDs are ordered origin to destination. Routes are not guaranteed safe.",
+            p.route
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" → ")
+        )
+    };
+    panels(
+        frame,
+        area,
+        class,
+        &summary,
+        &route,
+        (" route ", " systems "),
+        app.state.scroll,
+    )
+}
+
+fn panels(
+    frame: &mut Frame,
+    area: Rect,
+    class: LayoutClass,
+    left: &str,
+    right: &str,
+    titles: (&str, &str),
+    scroll: u16,
+) {
+    if class == LayoutClass::Compact {
+        frame.render_widget(
+            Paragraph::new(format!("{left}\n\n{right}"))
+                .wrap(Wrap { trim: false })
+                .scroll((scroll, 0)),
+            area,
+        );
+        return;
+    }
+    let columns = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
+        .split(area);
+    frame.render_widget(
+        Paragraph::new(left.to_owned())
+            .block(Block::default().title(titles.0))
+            .wrap(Wrap { trim: false }),
+        columns[0],
+    );
+    frame.render_widget(
+        Paragraph::new(right.to_owned())
+            .block(Block::default().title(titles.1))
+            .wrap(Wrap { trim: false }),
+        columns[1],
+    );
+}
+fn optional(v: Option<u64>) -> String {
+    v.map_or_else(|| "UNAVAILABLE".into(), |x| x.to_string())
+}
+fn order(v: Option<(f64, i64, i64)>) -> String {
+    v.map_or_else(
+        || "UNAVAILABLE".into(),
+        |(price, qty, location)| format!("{price:.2} · qty {qty} · location {location}"),
+    )
+}
+fn freshness_label(f: Freshness) -> &'static str {
+    match f {
+        Freshness::Live => "LIVE",
+        Freshness::Cached => "CACHED",
+        Freshness::Stale => "STALE",
+        Freshness::Refreshing => "REFRESHING",
+        Freshness::Offline => "OFFLINE · cached data may be shown",
+        Freshness::Unavailable => "UNAVAILABLE",
+    }
 }
 
 fn terminal_too_small(frame: &mut Frame, area: Rect) {
@@ -480,6 +660,35 @@ mod tests {
                 .collect::<String>();
             assert!(content.contains("Venture"));
             assert!(content.contains("1,842"));
+        }
+    }
+
+    #[test]
+    fn public_intelligence_renders_real_shaped_state_at_all_widths() {
+        for width in [40, 80, 120] {
+            let backend = TestBackend::new(width, 40);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let mut app = App::new(
+                AppState::new(Page::Intelligence, false),
+                InputEngine::default(),
+                Arc::new(MockBackend),
+            );
+            app.state.public.selected_system = Some("Jita".into());
+            app.state.public.security_status = Some(0.945913);
+            app.state.public.ship_kills = Some(0);
+            app.state.public.jumps = Some(123);
+            app.state.public.freshness = Freshness::Cached;
+            terminal.draw(|frame| render(frame, &app)).unwrap();
+            let content = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>();
+            assert!(content.contains("Jita"));
+            assert!(content.contains("CACHED"));
+            assert!(content.contains("Ship kills"));
         }
     }
 }

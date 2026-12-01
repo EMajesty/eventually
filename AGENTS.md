@@ -10,6 +10,8 @@ inspection, automated game input, credential capture, or secret logging.
 - eventually-ai: backend interface, protocol boundary, and subprocesses.
 - eventually-tui: state orchestration and pure rendering.
 - eventually-cli: binary composition and headless commands.
+- eventually-esi: typed public ESI/SDE HTTP client and bounded scheduling.
+- eventually-storage: SQLite migrations, cache, and persistent settings.
 - Keep the flow unidirectional: input → action → state/effect → event.
 - Rendering performs no I/O. Every async operation reports completion or error.
 - Use bounded channels/buffers and make dependencies injectable.
@@ -21,6 +23,13 @@ inspection, automated game input, credential capture, or secret logging.
   history, or asynchronous work in response to a resize.
 - Codex is the normal default. Mock output requires demo mode, explicit
   configuration, or test injection; never silently fall back to it.
+- Review compatibility changes against official ESI/OpenAPI documentation and
+  send the configured compatibility date on every request. Current static
+  universe records come from official SDE HTTP, not retired ESI routes.
+- Demo mode and CI remain network-free. Use loopback transports, synthetic
+  schema-shaped fixtures, and temporary/in-memory SQLite for tests.
+- Preserve valid stale cache payloads on refresh failure. Never interpret a
+  missing public metric as zero or zero reported kills as proof of safety.
 
 ## Required checks
 

@@ -4,6 +4,11 @@ use eventually_ai::{
     AiBackend, AiEvent, AiRequest, CodexBackend, CodexOptions, MockBackend, PromptPolicy,
 };
 use eventually_core::{AiBackendKind, AppState, Config, InputEngine};
+use eventually_esi::{
+    EsiClient, EsiConfig,
+    models::{RoutePreference, RouteRequest},
+};
+use eventually_storage::Storage;
 use eventually_tui::App;
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{mpsc, watch};
@@ -32,6 +37,12 @@ enum Command {
     Ask { prompt: String },
     /// Research a topic and request source references.
     Research { prompt: String },
+    /// Fetch public Tranquility server status.
+    Status,
+    /// Resolve and inspect a public solar system.
+    System { name: String },
+    /// Calculate a public shortest route between named systems.
+    Route { origin: String, destination: String },
 }
 
 #[tokio::main]
@@ -46,18 +57,124 @@ async fn main() -> Result<()> {
     let config = Config::load(cli.config.as_deref()).context("configuration")?;
     let backend = make_backend(&config, cli.demo);
     if let Some(command) = cli.command {
-        let (prompt, policy) = match command {
-            Command::Ask { prompt } => (prompt, PromptPolicy::Ask),
-            Command::Research { prompt } => (prompt, PromptPolicy::Research),
+        return match command {
+            Command::Ask { prompt } => headless(backend, prompt, PromptPolicy::Ask).await,
+            Command::Research { prompt } => headless(backend, prompt, PromptPolicy::Research).await,
+            command => headless_esi(&config, cli.demo, command).await,
         };
-        return headless(backend, prompt, policy).await;
     }
-    let state = AppState::new(config.default_page, cli.demo);
+    let mut state = AppState::new(config.default_page, cli.demo);
     let mut input = InputEngine::new(config.leader_char());
     apply_bindings(&mut input, &config)?;
-    eventually_tui::run(App::new(state, input, backend).with_theme(&config.theme))
+    let mut app = App::new(state.clone(), input, backend).with_theme(&config.theme);
+    if !cli.demo {
+        let client = make_esi(&config).await?;
+        if let Some((id, name)) = client
+            .selected_system()
+            .await
+            .context("restore selected system")?
+        {
+            state.public.selected_system_id = Some(id);
+            state.public.selected_system = Some(name);
+            app.state = state;
+        }
+        app = app.with_esi(
+            client,
+            config.esi.context_enabled,
+            config.esi.context_max_bytes,
+        );
+        app.initial_refresh();
+    }
+    eventually_tui::run(app).await.context("terminal UI")
+}
+
+async fn make_esi(config: &Config) -> Result<EsiClient> {
+    let storage = Storage::open(&Config::database_path()?)
         .await
-        .context("terminal UI")
+        .context("open ESI cache")?;
+    let settings = &config.esi;
+    EsiClient::new(
+        EsiConfig {
+            base_url: settings.base_url.clone(),
+            sde_base_url: settings.sde_base_url.clone(),
+            compatibility_date: settings.compatibility_date.clone(),
+            user_agent: settings.user_agent.clone(),
+            connect_timeout: std::time::Duration::from_secs(settings.connect_timeout_seconds),
+            request_timeout: std::time::Duration::from_secs(settings.request_timeout_seconds),
+            max_concurrency: settings.max_concurrency,
+            max_retries: settings.max_retries,
+            ..EsiConfig::default()
+        },
+        storage,
+    )
+    .context("configure ESI")
+}
+
+async fn headless_esi(config: &Config, demo: bool, command: Command) -> Result<()> {
+    if demo {
+        anyhow::bail!("public ESI commands are disabled in offline demo mode");
+    }
+    let client = make_esi(config).await?;
+    match command {
+        Command::Status => {
+            let value = client.status(false).await?;
+            println!(
+                "Tranquility: {} players · version {} · {:?}",
+                value.data.players, value.data.server_version, value.source
+            );
+        }
+        Command::System { name } => {
+            let ids = client.resolve_ids(std::slice::from_ref(&name)).await?;
+            let found = ids
+                .data
+                .systems
+                .first()
+                .with_context(|| format!("system '{name}' not found"))?;
+            let value = client.system(found.id, false).await?;
+            println!(
+                "{} ({}) · security {:.2} · constellation {} · {:?}",
+                found.name,
+                found.id,
+                value.data.security_status,
+                value.data.constellation_id,
+                value.source
+            );
+        }
+        Command::Route {
+            origin,
+            destination,
+        } => {
+            let names = vec![origin.clone(), destination.clone()];
+            let ids = client.resolve_ids(&names).await?;
+            let find = |name: &str| {
+                ids.data
+                    .systems
+                    .iter()
+                    .find(|x| x.name.eq_ignore_ascii_case(name))
+                    .map(|x| x.id)
+            };
+            let request = RouteRequest {
+                origin: find(&origin).with_context(|| format!("system '{origin}' not found"))?,
+                destination: find(&destination)
+                    .with_context(|| format!("system '{destination}' not found"))?,
+                preference: RoutePreference::Shorter,
+                security_penalty: 50,
+            };
+            let route = client.route(&request).await?;
+            println!(
+                "{} jumps: {}",
+                route.data.len().saturating_sub(1),
+                route
+                    .data
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" -> ")
+            );
+        }
+        Command::Ask { .. } | Command::Research { .. } => unreachable!(),
+    }
+    Ok(())
 }
 
 fn apply_bindings(input: &mut InputEngine, config: &Config) -> Result<()> {

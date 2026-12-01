@@ -9,6 +9,7 @@ rust-version.workspace = true
 crossterm.workspace = true
 eventually-ai = { path = "../eventually-ai" }
 eventually-core = { path = "../eventually-core" }
+eventually-esi = { path = "../eventually-esi" }
 futures.workspace = true
 ratatui.workspace = true
 tokio.workspace = true

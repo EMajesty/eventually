@@ -57,6 +57,46 @@ pub enum AiActivity {
     Failed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Freshness {
+    #[default]
+    Unavailable,
+    Live,
+    Cached,
+    Stale,
+    Refreshing,
+    Offline,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PublicDataState {
+    pub connectivity: String,
+    pub players: Option<u64>,
+    pub server_version: Option<String>,
+    pub last_sync: Option<i64>,
+    pub active_requests: usize,
+    pub cache_entries: i64,
+    pub freshness: Freshness,
+    pub selected_system_id: Option<i64>,
+    pub selected_system: Option<String>,
+    pub security_status: Option<f64>,
+    pub region: Option<String>,
+    pub selected_region_id: Option<i64>,
+    pub selected_region: Option<String>,
+    pub constellation: Option<String>,
+    pub ship_kills: Option<u64>,
+    pub pod_kills: Option<u64>,
+    pub npc_kills: Option<u64>,
+    pub jumps: Option<u64>,
+    pub selected_item_id: Option<i64>,
+    pub selected_item: Option<String>,
+    pub reference_price: Option<f64>,
+    pub best_buy: Option<(f64, i64, i64)>,
+    pub best_sell: Option<(f64, i64, i64)>,
+    pub route: Vec<i64>,
+    pub route_destination: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Navigate(Page),
@@ -93,6 +133,7 @@ pub struct AppState {
     pub ai: AiActivity,
     pub status: String,
     pub error: Option<String>,
+    pub public: PublicDataState,
     back: VecDeque<Page>,
     forward: VecDeque<Page>,
 }
@@ -113,6 +154,14 @@ impl AppState {
                 "ready".into()
             },
             error: None,
+            public: PublicDataState {
+                connectivity: if demo {
+                    "offline demo".into()
+                } else {
+                    "not checked".into()
+                },
+                ..PublicDataState::default()
+            },
             back: VecDeque::with_capacity(64),
             forward: VecDeque::with_capacity(64),
         }

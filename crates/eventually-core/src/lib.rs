@@ -6,6 +6,6 @@ pub mod input;
 pub mod state;
 
 pub use command::{Command, CommandError, CommandRegistry, ParsedCommand};
-pub use config::{AiBackendKind, Config, ConfigError, ThemeConfig};
+pub use config::{AiBackendKind, Config, ConfigError, EsiSettings, ThemeConfig};
 pub use input::{InputEngine, InputEvent, Key, Mode};
-pub use state::{Action, AiActivity, AppState, Page};
+pub use state::{Action, AiActivity, AppState, Freshness, Page, PublicDataState};

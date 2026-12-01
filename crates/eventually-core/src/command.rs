@@ -18,6 +18,16 @@ pub enum Command {
     AiNew,
     AiStatus,
     SetTheme(String),
+    Status,
+    System(Option<String>),
+    Intel(Option<String>),
+    Market(Option<String>),
+    Region(String),
+    Route(Vec<String>),
+    Refresh(Option<String>),
+    CacheStatus,
+    CacheClear { confirmed: bool },
+    EsiStatus,
     Quit,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,10 +61,28 @@ impl CommandRegistry {
         let command = match name.as_str() {
             "help" => Command::Help(args.get(1).cloned()),
             "dashboard" => Command::Navigate(Page::Dashboard),
-            "market" => Command::Navigate(Page::Market),
+            "market" => {
+                if args.len() > 1 {
+                    Command::Market(Some(rest()))
+                } else {
+                    Command::Navigate(Page::Market)
+                }
+            }
             "mining" => Command::Navigate(Page::Mining),
-            "intel" => Command::Navigate(Page::Intelligence),
-            "route" => Command::Navigate(Page::Navigation),
+            "intel" => {
+                if args.len() > 1 {
+                    Command::Intel(Some(rest()))
+                } else {
+                    Command::Navigate(Page::Intelligence)
+                }
+            }
+            "route" => {
+                if args.len() > 1 {
+                    Command::Route(args[1..].to_vec())
+                } else {
+                    Command::Navigate(Page::Navigation)
+                }
+            }
             "fit" => Command::Navigate(Page::Fittings),
             "skills" => Command::Navigate(Page::Skills),
             "wallet" => Command::Navigate(Page::Wallet),
@@ -88,6 +116,27 @@ impl CommandRegistry {
                 .get(2)
                 .map(|x| Command::SetTheme(x.clone()))
                 .ok_or_else(|| CommandError::Invalid("set theme requires a name".into()))?,
+            "status" => Command::Status,
+            "system" => Command::System(args.get(1).map(|_| rest())),
+            "region" => Command::Region(
+                args.get(1)
+                    .map(|_| rest())
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CommandError::Invalid("region requires a name".into()))?,
+            ),
+            "refresh" => Command::Refresh(args.get(1).cloned()),
+            "cache" => match args.get(1).map(String::as_str) {
+                Some("status") => Command::CacheStatus,
+                Some("clear") => Command::CacheClear {
+                    confirmed: args.get(2).is_some_and(|x| x == "confirm"),
+                },
+                _ => {
+                    return Err(CommandError::Invalid(
+                        "cache expects status or clear [confirm]".into(),
+                    ));
+                }
+            },
+            "esi" if args.get(1).map(String::as_str) == Some("status") => Command::EsiStatus,
             "q" | "quit" => Command::Quit,
             _ => return Err(CommandError::Unknown(name.clone())),
         };
@@ -102,7 +151,7 @@ impl CommandRegistry {
     }
     #[must_use]
     pub fn complete(&self, input: &str) -> Vec<String> {
-        const NAMES: [&str; 19] = [
+        const NAMES: [&str; 30] = [
             "help",
             "dashboard",
             "market",
@@ -122,6 +171,17 @@ impl CommandRegistry {
             "ai status",
             "set theme",
             "q",
+            "status",
+            "system",
+            "system info",
+            "region",
+            "refresh",
+            "refresh status",
+            "refresh intel",
+            "refresh market",
+            "cache status",
+            "cache clear",
+            "esi status",
         ];
         let s = input.trim_start_matches(':');
         NAMES
@@ -218,5 +278,26 @@ mod tests {
             r.parse("ask 'x").unwrap_err(),
             CommandError::UnterminatedQuote
         )
+    }
+    #[test]
+    fn public_data_commands_validate() {
+        let mut r = CommandRegistry::default();
+        assert_eq!(
+            r.parse(":system Jita").unwrap().command,
+            Command::System(Some("Jita".into()))
+        );
+        assert_eq!(
+            r.parse(":route Jita Tungna").unwrap().command,
+            Command::Route(vec!["Jita".into(), "Tungna".into()])
+        );
+        assert_eq!(
+            r.parse(":cache clear").unwrap().command,
+            Command::CacheClear { confirmed: false }
+        );
+        assert_eq!(
+            r.parse(":cache clear confirm").unwrap().command,
+            Command::CacheClear { confirmed: true }
+        );
+        assert!(r.parse(":region").is_err());
     }
 }

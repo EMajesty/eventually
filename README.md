@@ -1,9 +1,9 @@
 # EVENTUALLY
 
 EVENTUALLY is a keyboard-driven, advisory EVE Online operations and
-intelligence terminal. M001 provides the standalone Rust TUI foundation,
-modal navigation, typed commands, offline demo telemetry, and mock/Codex CLI
-advisor backends. It never automates gameplay or inspects the game client.
+intelligence terminal. M002 adds cached public ESI data and official SDE HTTP
+records to the modal TUI foundation and Codex advisor. It never automates
+gameplay or inspects the game client.
 
 ## Quick start
 
@@ -34,6 +34,19 @@ Use --demo for offline synthetic telemetry and the deterministic mock advisor,
 or explicitly set ai.backend = "mock". Demo mode has precedence over the
 configured backend and is always visibly labeled.
 
+Without `--demo`, the dashboard fetches public Tranquility status in the
+background. Public requests use a persistent XDG SQLite cache and never block
+input or rendering. Useful commands include `:system Jita`, `:intel`,
+`:region The Forge`, `:market Tritanium`, `:route Tungna`, `:refresh status`,
+and `:cache status`. The system is a manually selected planning context, not
+character location. Character authentication remains M003.
+
+Headless public checks:
+
+    cargo run -p eventually-cli -- status
+    cargo run -p eventually-cli -- system Jita
+    cargo run -p eventually-cli -- route Jita Tungna
+
 ## Adaptive terminal layout
 
 The UI classifies actual terminal cells centrally: below 32×20 is TooSmall,
@@ -50,5 +63,6 @@ all state and active AI requests while waiting for a resize.
 
 See [architecture](docs/ARCHITECTURE.md), [keybindings](docs/KEYBINDINGS.md),
 [Codex protocol](docs/CODEX_PROTOCOL.md), and [roadmap](docs/ROADMAP.md).
+Public API and freshness behavior is documented in [ESI](docs/ESI.md).
 
 Licensed under MIT.
