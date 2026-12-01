@@ -1,0 +1,33 @@
+# Keybindings
+
+## Normal mode
+
+| Key | Action |
+|---|---|
+| j / k | Move selection |
+| h / l, Shift+Tab / Tab | Previous / next panel |
+| gg / G | First / last entry |
+| Ctrl+d / Ctrl+u | Half-page down / up |
+| Ctrl+f / Ctrl+b | Full-page down / up |
+| Enter | Inspect or activate |
+| Ctrl+o / Ctrl+i | Back / forward view history |
+| / | Search mode |
+| n / N | Next / previous search match |
+| : | Command mode |
+| y | Yank (reports unavailable if no clipboard integration exists) |
+| r | Refresh (reports unavailable on static pages) |
+| ? | Context help |
+| Space | Leader popup |
+| Esc | Cancel sequence/input and return to Normal |
+
+Leader destinations are d Dashboard, m Market, n Mining, i Intelligence,
+r Navigation, f Fittings, s Skills, w Wallet, q Missions, a AI advisor, and
+? Help.
+
+Command and search modes provide insertion, Backspace/Delete, arrows,
+Home/End, Up/Down history, Enter to submit, and Esc to cancel. Insert and
+Visual are represented by the independent modal engine for future workflows;
+M001 does not bind entry into them.
+
+Commands: :help, :help ask, page commands, :ask, :research, :chat,
+:ai cancel, :ai usage, :ai new, :ai status, :set theme NAME, and :q.

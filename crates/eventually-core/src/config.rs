@@ -1,0 +1,172 @@
+use crate::Page;
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AiBackendKind {
+    Codex,
+    #[default]
+    Mock,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiConfig {
+    pub backend: AiBackendKind,
+    pub codex_executable: PathBuf,
+    pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub timeout_seconds: u64,
+    pub max_line_bytes: usize,
+    pub max_output_bytes: usize,
+    pub web_search: Option<bool>,
+}
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            backend: AiBackendKind::Mock,
+            codex_executable: "codex".into(),
+            model: None,
+            reasoning_effort: None,
+            timeout_seconds: 120,
+            max_line_bytes: 1024 * 1024,
+            max_output_bytes: 2 * 1024 * 1024,
+            web_search: None,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeConfig {
+    pub name: String,
+    pub primary: String,
+    pub muted: String,
+    pub warning: String,
+    pub error: String,
+}
+impl Default for ThemeConfig {
+    fn default() -> Self {
+        Self {
+            name: "phosphor".into(),
+            primary: "green".into(),
+            muted: "dark-gray".into(),
+            warning: "yellow".into(),
+            error: "red".into(),
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub default_page: Page,
+    pub leader: String,
+    pub theme: ThemeConfig,
+    pub keybindings: BTreeMap<String, String>,
+    pub ai: AiConfig,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            default_page: Page::Dashboard,
+            leader: "space".into(),
+            theme: ThemeConfig::default(),
+            keybindings: BTreeMap::new(),
+            ai: AiConfig::default(),
+        }
+    }
+}
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("unable to read configuration: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("invalid TOML: {0}")]
+    Toml(#[from] toml::de::Error),
+    #[error("invalid configuration: {0}")]
+    Validation(String),
+    #[error("XDG directories are unavailable")]
+    NoProjectDirs,
+}
+impl Config {
+    pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
+        let path = match path {
+            Some(p) => p.to_owned(),
+            None => Self::config_path()?,
+        };
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let text = std::fs::read_to_string(path)?;
+        let c: Self = toml::from_str(&text)?;
+        c.validate()?;
+        Ok(c)
+    }
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.leader.chars().count() != 1 && self.leader != "space" {
+            return Err(ConfigError::Validation(
+                "leader must be one character or 'space'".into(),
+            ));
+        }
+        if self.ai.timeout_seconds == 0 {
+            return Err(ConfigError::Validation(
+                "AI timeout must be positive".into(),
+            ));
+        }
+        if self.ai.max_line_bytes < 1024 || self.ai.max_output_bytes < self.ai.max_line_bytes {
+            return Err(ConfigError::Validation(
+                "output limits are inconsistent".into(),
+            ));
+        }
+        Ok(())
+    }
+    pub fn leader_char(&self) -> char {
+        if self.leader == "space" {
+            ' '
+        } else {
+            self.leader.chars().next().unwrap_or(' ')
+        }
+    }
+    pub const fn timeout(&self) -> Duration {
+        Duration::from_secs(self.ai.timeout_seconds)
+    }
+    pub fn config_path() -> Result<PathBuf, ConfigError> {
+        ProjectDirs::from("net", "eventually", "eventually")
+            .map(|d| d.config_dir().join("config.toml"))
+            .ok_or(ConfigError::NoProjectDirs)
+    }
+    pub fn cache_dir() -> Result<PathBuf, ConfigError> {
+        ProjectDirs::from("net", "eventually", "eventually")
+            .map(|d| d.cache_dir().to_owned())
+            .ok_or(ConfigError::NoProjectDirs)
+    }
+    pub fn state_dir() -> Result<PathBuf, ConfigError> {
+        ProjectDirs::from("net", "eventually", "eventually")
+            .map(|d| d.state_dir().unwrap_or(d.data_local_dir()).to_owned())
+            .ok_or(ConfigError::NoProjectDirs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn defaults_valid() {
+        Config::default().validate().unwrap()
+    }
+    #[test]
+    fn bad_timeout() {
+        let mut c = Config::default();
+        c.ai.timeout_seconds = 0;
+        assert!(c.validate().is_err())
+    }
+    #[test]
+    fn parse_toml() {
+        let c: Config = toml::from_str("leader = 'x'\n[ai]\nbackend='mock'").unwrap();
+        assert_eq!(c.leader_char(), 'x')
+    }
+}

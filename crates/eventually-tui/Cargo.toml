@@ -1,0 +1,19 @@
+[package]
+name = "eventually-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+crossterm.workspace = true
+eventually-ai = { path = "../eventually-ai" }
+eventually-core = { path = "../eventually-core" }
+futures.workspace = true
+ratatui.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+unicode-width.workspace = true
+
+[lints]
+workspace = true

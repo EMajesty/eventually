@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"01a2336b-e114-7212-9c68-b8df51576e8f"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll verify the current ship bonuses, then keep the answer under 100 words."}}
+{"type":"item.started","item":{"id":"item_1","type":"web_search","id":"exec-b84e631a-cf47-46e2-9223-7d3bb4218c18","query":"","action":{"type":"other"}}}
+{"type":"item.completed","item":{"id":"item_1","type":"web_search","id":"exec-b84e631a-cf47-46e2-9223-7d3bb4218c18","query":"site:everef.net Venture mining frigate bonuses 2026 EVE Online","action":{"type":"search","query":"site:everef.net Venture mining frigate bonuses 2026 EVE Online"}}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"The Venture gets:\n\n- **+100% mining and gas yield** as a role bonus.\n- **+5% mining yield per Mining Frigate level**.\n\n[Ship data](https://everef.net/types/32880)"}}
+{"type":"turn.completed","usage":{"input_tokens":34725,"cached_input_tokens":30592,"cache_write_input_tokens":0,"output_tokens":412,"reasoning_output_tokens":222}}

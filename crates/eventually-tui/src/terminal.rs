@@ -1,0 +1,71 @@
+use crate::{App, render};
+use crossterm::{
+    event::{Event, EventStream, KeyEventKind},
+    execute,
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+};
+use eventually_core::{AiActivity, Key};
+use futures::StreamExt;
+use ratatui::{Terminal, backend::CrosstermBackend};
+use std::{
+    io::{self, stdout},
+    time::Duration,
+};
+
+struct Restore;
+impl Drop for Restore {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = execute!(stdout(), LeaveAlternateScreen);
+    }
+}
+
+pub async fn run(mut app: App) -> io::Result<()> {
+    enable_raw_mode()?;
+    execute!(stdout(), EnterAlternateScreen)?;
+    let _restore = Restore;
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
+    let mut reader = EventStream::new();
+    terminal.draw(|frame| render(frame, &app))?;
+    while !app.quit {
+        if matches!(app.state.ai, AiActivity::Running) {
+            tokio::select! {
+                event = reader.next() => if let Some(Ok(event)) = event { handle_event(&mut app, event); },
+                () = tokio::time::sleep(Duration::from_millis(50)) => app.drain_ai(),
+            }
+        } else if let Some(Ok(event)) = reader.next().await {
+            handle_event(&mut app, event);
+        } else {
+            break;
+        }
+        app.drain_ai();
+        terminal.draw(|frame| render(frame, &app))?;
+    }
+    Ok(())
+}
+
+fn handle_event(app: &mut App, event: Event) {
+    match event {
+        Event::Key(key) if key.kind == KeyEventKind::Press => app.key(Key::from(key)),
+        Event::Resize(_, _) => {}
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eventually_ai::MockBackend;
+    use eventually_core::{AppState, InputEngine, Page};
+    use std::sync::Arc;
+    #[test]
+    fn resize_is_safe() {
+        let mut app = App::new(
+            AppState::new(Page::Dashboard, true),
+            InputEngine::default(),
+            Arc::new(MockBackend),
+        );
+        handle_event(&mut app, Event::Resize(32, 40));
+        assert_eq!(app.state.page, Page::Dashboard);
+    }
+}

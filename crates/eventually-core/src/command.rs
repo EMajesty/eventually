@@ -1,0 +1,222 @@
+use crate::Page;
+use std::collections::VecDeque;
+use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiPolicy {
+    Ask,
+    Research,
+    Chat,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Help(Option<String>),
+    Navigate(Page),
+    AiPrompt { policy: AiPolicy, prompt: String },
+    AiCancel,
+    AiUsage,
+    AiNew,
+    AiStatus,
+    SetTheme(String),
+    Quit,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedCommand {
+    pub command: Command,
+    pub source: String,
+}
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum CommandError {
+    #[error("empty command")]
+    Empty,
+    #[error("unknown command: {0}")]
+    Unknown(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("unterminated quote")]
+    UnterminatedQuote,
+}
+#[derive(Default)]
+pub struct CommandRegistry {
+    history: VecDeque<String>,
+}
+impl CommandRegistry {
+    pub fn parse(&mut self, source: &str) -> Result<ParsedCommand, CommandError> {
+        let source = source.trim_start_matches(':');
+        let args = tokenize(source)?;
+        let Some(name) = args.first() else {
+            return Err(CommandError::Empty);
+        };
+        let rest = || args.get(1..).unwrap_or_default().join(" ");
+        let command = match name.as_str() {
+            "help" => Command::Help(args.get(1).cloned()),
+            "dashboard" => Command::Navigate(Page::Dashboard),
+            "market" => Command::Navigate(Page::Market),
+            "mining" => Command::Navigate(Page::Mining),
+            "intel" => Command::Navigate(Page::Intelligence),
+            "route" => Command::Navigate(Page::Navigation),
+            "fit" => Command::Navigate(Page::Fittings),
+            "skills" => Command::Navigate(Page::Skills),
+            "wallet" => Command::Navigate(Page::Wallet),
+            "missions" => Command::Navigate(Page::Missions),
+            "ask" | "research" | "chat" => {
+                let prompt = rest();
+                if prompt.is_empty() {
+                    return Err(CommandError::Invalid(format!("{name} requires a prompt")));
+                }
+                Command::AiPrompt {
+                    policy: match name.as_str() {
+                        "ask" => AiPolicy::Ask,
+                        "research" => AiPolicy::Research,
+                        _ => AiPolicy::Chat,
+                    },
+                    prompt,
+                }
+            }
+            "ai" => match args.get(1).map(String::as_str) {
+                Some("cancel") => Command::AiCancel,
+                Some("usage") => Command::AiUsage,
+                Some("new") => Command::AiNew,
+                Some("status") => Command::AiStatus,
+                _ => {
+                    return Err(CommandError::Invalid(
+                        "ai expects cancel, usage, new, or status".into(),
+                    ));
+                }
+            },
+            "set" if args.get(1).map(String::as_str) == Some("theme") => args
+                .get(2)
+                .map(|x| Command::SetTheme(x.clone()))
+                .ok_or_else(|| CommandError::Invalid("set theme requires a name".into()))?,
+            "q" | "quit" => Command::Quit,
+            _ => return Err(CommandError::Unknown(name.clone())),
+        };
+        if self.history.len() == 100 {
+            self.history.pop_front();
+        }
+        self.history.push_back(source.to_owned());
+        Ok(ParsedCommand {
+            command,
+            source: source.to_owned(),
+        })
+    }
+    #[must_use]
+    pub fn complete(&self, input: &str) -> Vec<String> {
+        const NAMES: [&str; 19] = [
+            "help",
+            "dashboard",
+            "market",
+            "mining",
+            "intel",
+            "route",
+            "fit",
+            "skills",
+            "wallet",
+            "missions",
+            "ask",
+            "research",
+            "chat",
+            "ai cancel",
+            "ai usage",
+            "ai new",
+            "ai status",
+            "set theme",
+            "q",
+        ];
+        let s = input.trim_start_matches(':');
+        NAMES
+            .iter()
+            .filter(|x| x.starts_with(s))
+            .map(|x| format!(":{x}"))
+            .collect()
+    }
+    pub fn history(&self) -> impl Iterator<Item = &str> {
+        self.history.iter().map(String::as_str)
+    }
+}
+fn tokenize(s: &str) -> Result<Vec<String>, CommandError> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut quote = None;
+    let mut escape = false;
+    for c in s.chars() {
+        if escape {
+            cur.push(c);
+            escape = false;
+            continue;
+        }
+        if c == '\\' {
+            escape = true;
+            continue;
+        }
+        if let Some(q) = quote {
+            if c == q {
+                quote = None
+            } else {
+                cur.push(c)
+            }
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            quote = Some(c)
+        } else if c.is_whitespace() {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur))
+            }
+        } else {
+            cur.push(c)
+        }
+    }
+    if quote.is_some() {
+        return Err(CommandError::UnterminatedQuote);
+    }
+    if escape {
+        cur.push('\\')
+    }
+    if !cur.is_empty() {
+        out.push(cur)
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn quoted_prompt() {
+        let mut r = CommandRegistry::default();
+        let p = r.parse(":ask \"Explain mining lasers\"").unwrap();
+        assert_eq!(
+            p.command,
+            Command::AiPrompt {
+                policy: AiPolicy::Ask,
+                prompt: "Explain mining lasers".into()
+            }
+        )
+    }
+    #[test]
+    fn whitespace_preserved_semantically() {
+        let mut r = CommandRegistry::default();
+        let p = r.parse("ask   one   'two three'").unwrap();
+        assert!(matches!(p.command,Command::AiPrompt{prompt,..} if prompt=="one two three"))
+    }
+    #[test]
+    fn invalid_args() {
+        let mut r = CommandRegistry::default();
+        assert!(r.parse("ask").is_err());
+        assert!(r.parse("ai wat").is_err())
+    }
+    #[test]
+    fn completion() {
+        let r = CommandRegistry::default();
+        assert_eq!(r.complete(":rese"), vec![":research"])
+    }
+    #[test]
+    fn unterminated() {
+        let mut r = CommandRegistry::default();
+        assert_eq!(
+            r.parse("ask 'x").unwrap_err(),
+            CommandError::UnterminatedQuote
+        )
+    }
+}

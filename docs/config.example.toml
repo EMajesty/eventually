@@ -1,0 +1,22 @@
+default_page = "dashboard"
+leader = "space"
+
+[theme]
+name = "phosphor"
+primary = "green"
+muted = "dark-gray"
+warning = "yellow"
+error = "red"
+
+[ai]
+backend = "mock"
+codex_executable = "codex"
+timeout_seconds = 120
+max_line_bytes = 1048576
+max_output_bytes = 2097152
+# model = "use-an-explicit-model-only-when-needed"
+# reasoning_effort = "medium"
+# web_search = true
+
+[keybindings]
+# "normal.z" = "dashboard"
