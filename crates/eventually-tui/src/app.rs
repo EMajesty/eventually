@@ -41,6 +41,8 @@ pub struct App {
     pub leader_popup: bool,
     pub search: String,
     pub palette: Palette,
+    pub backend_name: &'static str,
+    pub advisor_follow_tail: bool,
     backend: Arc<dyn AiBackend>,
     events_tx: mpsc::Sender<AiEvent>,
     pub events_rx: mpsc::Receiver<AiEvent>,
@@ -53,6 +55,7 @@ impl App {
     #[must_use]
     pub fn new(state: AppState, input: InputEngine, backend: Arc<dyn AiBackend>) -> Self {
         let (events_tx, events_rx) = mpsc::channel(128);
+        let backend_name = backend.name();
         Self {
             state,
             input,
@@ -70,6 +73,8 @@ impl App {
                 warning: "yellow".into(),
                 error: "red".into(),
             },
+            backend_name,
+            advisor_follow_tail: true,
             backend,
             events_tx,
             events_rx,
@@ -114,6 +119,26 @@ impl App {
                     "yank unavailable: terminal clipboard integration is not configured".into()
             }
             Action::Refresh => self.state.status = "refresh unavailable on this page".into(),
+            Action::First if self.state.page == Page::Advisor => {
+                self.state.scroll = 0;
+                self.advisor_follow_tail = false;
+            }
+            Action::Last if self.state.page == Page::Advisor => {
+                self.state.scroll = u16::MAX;
+                self.advisor_follow_tail = true;
+            }
+            Action::Move(delta) if self.state.page == Page::Advisor => {
+                self.state.scroll = self.state.scroll.saturating_add_signed(delta as i16);
+                self.advisor_follow_tail = false;
+            }
+            Action::HalfPage(delta) if self.state.page == Page::Advisor => {
+                self.state.scroll = self.state.scroll.saturating_add_signed((delta * 10) as i16);
+                self.advisor_follow_tail = false;
+            }
+            Action::FullPage(delta) if self.state.page == Page::Advisor => {
+                self.state.scroll = self.state.scroll.saturating_add_signed((delta * 20) as i16);
+                self.advisor_follow_tail = false;
+            }
             Action::SearchNext(_) => {
                 self.state.status = if self.search.is_empty() {
                     "search unavailable: enter a pattern with / first".into()
@@ -165,7 +190,14 @@ impl App {
                     self.usage = None;
                     self.state.status = "new conversation".into();
                 }
-                Command::AiStatus => self.state.status = format!("AI: {:?}", self.state.ai),
+                Command::AiStatus => {
+                    self.state.status = format!(
+                        "AI {:?} · backend {} · session {}",
+                        self.state.ai,
+                        self.backend_name,
+                        self.session.as_deref().unwrap_or("none")
+                    )
+                }
                 Command::SetTheme(name) => {
                     self.state.status =
                         format!("theme '{name}' selected; restart to apply configured palette")
@@ -184,6 +216,10 @@ impl App {
         self.state.navigate(Page::Advisor);
         self.messages.push(ChatMessage::User(prompt.clone()));
         self.state.ai = AiActivity::Running;
+        self.state.error = None;
+        if self.advisor_follow_tail {
+            self.state.scroll = u16::MAX;
+        }
         self.started = Some(Instant::now());
         self.duration = None;
         let backend = Arc::clone(&self.backend);
@@ -213,7 +249,12 @@ impl App {
             match event {
                 AiEvent::ThreadStarted { thread_id } => self.session = Some(thread_id),
                 AiEvent::TurnStarted => {}
-                AiEvent::AssistantMessage(text) => self.messages.push(ChatMessage::Assistant(text)),
+                AiEvent::AssistantMessage(text) => {
+                    self.messages.push(ChatMessage::Assistant(text));
+                    if self.advisor_follow_tail {
+                        self.state.scroll = u16::MAX;
+                    }
+                }
                 AiEvent::Tool {
                     name,
                     detail,
@@ -241,7 +282,10 @@ impl App {
             match task.now_or_never() {
                 Some(Ok(Err(error))) if !matches!(self.state.ai, AiActivity::Cancelled) => {
                     self.state.ai = AiActivity::Failed;
-                    self.state.error = Some(error.to_string());
+                    let diagnostic = error.to_string();
+                    self.messages
+                        .push(ChatMessage::Diagnostic(diagnostic.clone()));
+                    self.state.error = Some(diagnostic);
                 }
                 Some(Err(error)) => {
                     self.state.ai = AiActivity::Failed;
@@ -275,7 +319,7 @@ impl Drop for App {
 mod tests {
     use super::*;
     use crossterm::event::{KeyCode, KeyModifiers};
-    use eventually_ai::MockBackend;
+    use eventually_ai::{CodexBackend, CodexOptions, MockBackend};
 
     fn key(app: &mut App, code: KeyCode) {
         app.key(Key {
@@ -314,5 +358,52 @@ mod tests {
         key(&mut app, KeyCode::Char(' '));
         key(&mut app, KeyCode::Char('d'));
         assert_eq!(app.state.page, Page::Dashboard);
+    }
+
+    #[test]
+    fn advisor_scroll_following_is_explicit() {
+        let mut app = App::new(
+            AppState::new(Page::Advisor, true),
+            InputEngine::default(),
+            Arc::new(MockBackend),
+        );
+        key(&mut app, KeyCode::Char('k'));
+        assert!(!app.advisor_follow_tail);
+        let scroll = app.state.scroll;
+        app.messages.push(ChatMessage::Assistant("new".into()));
+        assert_eq!(app.state.scroll, scroll);
+        key(&mut app, KeyCode::Char('G'));
+        assert!(app.advisor_follow_tail);
+        assert_eq!(app.state.scroll, u16::MAX);
+        key(&mut app, KeyCode::Char('g'));
+        key(&mut app, KeyCode::Char('g'));
+        assert_eq!(app.state.scroll, 0);
+    }
+
+    #[tokio::test]
+    async fn missing_codex_is_visible_in_tui_state() {
+        let options = CodexOptions {
+            executable: "/definitely/missing/eventually-codex".into(),
+            ..CodexOptions::default()
+        };
+        let mut app = App::new(
+            AppState::new(Page::Advisor, false),
+            InputEngine::default(),
+            Arc::new(CodexBackend::new(options)),
+        );
+        assert_eq!(app.backend_name, "codex");
+        app.start_ai("test".into(), PromptPolicy::Ask);
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            app.drain_ai();
+            if app.state.ai == AiActivity::Failed {
+                break;
+            }
+        }
+        assert_eq!(app.state.ai, AiActivity::Failed);
+        assert!(app.messages.iter().any(|message| matches!(
+            message,
+            ChatMessage::Diagnostic(text) if text.contains("executable not found")
+        )));
     }
 }

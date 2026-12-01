@@ -11,8 +11,8 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum AiBackendKind {
-    Codex,
     #[default]
+    Codex,
     Mock,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,7 +30,7 @@ pub struct AiConfig {
 impl Default for AiConfig {
     fn default() -> Self {
         Self {
-            backend: AiBackendKind::Mock,
+            backend: AiBackendKind::Codex,
             codex_executable: "codex".into(),
             model: None,
             reasoning_effort: None,
@@ -168,5 +168,9 @@ mod tests {
     fn parse_toml() {
         let c: Config = toml::from_str("leader = 'x'\n[ai]\nbackend='mock'").unwrap();
         assert_eq!(c.leader_char(), 'x')
+    }
+    #[test]
+    fn codex_is_default() {
+        assert_eq!(Config::default().ai.backend, AiBackendKind::Codex);
     }
 }

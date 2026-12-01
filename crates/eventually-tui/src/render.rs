@@ -1,4 +1,4 @@
-use crate::{App, ChatMessage};
+use crate::{App, ChatMessage, LayoutClass, MIN_HEIGHT, MIN_WIDTH};
 use eventually_core::{AiActivity, Mode, Page};
 use ratatui::{
     Frame,
@@ -10,6 +10,11 @@ use ratatui::{
 
 pub fn render(frame: &mut Frame, app: &App) {
     let area = frame.area();
+    let class = LayoutClass::for_area(area);
+    if class == LayoutClass::TooSmall {
+        terminal_too_small(frame, area);
+        return;
+    }
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -19,7 +24,7 @@ pub fn render(frame: &mut Frame, app: &App) {
         ])
         .split(area);
     header(frame, rows[0], app);
-    body(frame, rows[1], app);
+    body(frame, rows[1], app, class);
     status(frame, rows[2], app);
     if app.leader_popup {
         leader(frame, area);
@@ -46,16 +51,9 @@ fn header(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
-fn body(frame: &mut Frame, area: Rect, app: &App) {
+fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
     match app.state.page {
-        Page::Dashboard => {
-            let text = if app.state.demo {
-                "Ship       Venture\nSystem     Jita (synthetic)\nSecurity   0.9\nCargo      1,842 / 5,000 m³\nISK/hr     4.2 M (estimate)"
-            } else {
-                "No telemetry connected.\n\nUse --demo for clearly labeled synthetic data."
-            };
-            frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }).scroll((app.state.scroll, 0)), area);
-        }
+        Page::Dashboard => dashboard(frame, area, app, class),
         Page::Advisor => advisor(frame, area, app),
         Page::Help => frame.render_widget(Paragraph::new(
             "NORMAL  j/k move · gg/G ends · Ctrl+d/u half page\n        h/l or Tab panels · / search · : command\n        Space leader · ? help · Esc normal\n\nCOMMAND :ask <prompt> · :research <prompt> · :ai cancel\n        :dashboard · :market · :mining · :intel · :route\n        :fit · :skills · :wallet · :missions · :q"
@@ -67,6 +65,10 @@ fn body(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn advisor(frame: &mut Frame, area: Rect, app: &App) {
+    let regions = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(3)])
+        .split(area);
     let mut lines = vec![];
     for message in &app.messages {
         match message {
@@ -120,17 +122,35 @@ fn advisor(frame: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(parse_color(&app.palette.muted, Color::DarkGray)),
         ));
     }
-    if let Some(session) = &app.session {
-        lines.push(Line::styled(
-            format!("session {session}"),
-            Style::default().fg(parse_color(&app.palette.muted, Color::DarkGray)),
-        ));
-    }
+    let viewport_width = usize::from(regions[0].width.max(1));
+    let content_height = lines
+        .iter()
+        .map(|line| line.width().max(1).div_ceil(viewport_width))
+        .sum::<usize>();
+    let tail_scroll = content_height
+        .saturating_sub(usize::from(regions[0].height))
+        .min(usize::from(u16::MAX)) as u16;
+    let scroll = if app.advisor_follow_tail {
+        tail_scroll
+    } else {
+        app.state.scroll
+    };
     frame.render_widget(
         Paragraph::new(Text::from(lines))
             .wrap(Wrap { trim: false })
-            .scroll((app.state.scroll, 0)),
-        area,
+            .scroll((scroll, 0)),
+        regions[0],
+    );
+    frame.render_widget(
+        Paragraph::new("Type :ask <prompt> or :research <prompt>")
+            .style(Style::default().fg(parse_color(&app.palette.muted, Color::DarkGray)))
+            .block(
+                Block::default()
+                    .borders(Borders::TOP)
+                    .title(format!(" prompt · backend: {} ", app.backend_name)),
+            )
+            .wrap(Wrap { trim: true }),
+        regions[1],
     );
 }
 
@@ -182,8 +202,13 @@ fn status(frame: &mut Frame, area: Rect, app: &App) {
     let text = match app.mode() {
         Mode::Command => format!(":{}", app.input.buffer()),
         Mode::Search => format!("/{}", app.input.buffer()),
+        mode if app.state.page == Page::Advisor => format!(
+            "{} · {:?} · AI {ai} · j/k scroll · gg/G oldest/newest · :ask · {message}",
+            app.state.page.title(),
+            mode
+        ),
         mode => format!(
-            "{} · {:?} · AI {ai} · {message}",
+            "{} · {:?} · AI {ai} · Space pages · : commands · {message}",
             app.state.page.title(),
             mode
         ),
@@ -196,6 +221,80 @@ fn status(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(
         Paragraph::new(text).style(style).wrap(Wrap { trim: true }),
         area,
+    );
+}
+
+fn dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let telemetry = if app.state.demo {
+        "Ship       Venture\nSystem     Jita (synthetic)\nSecurity   0.9"
+    } else {
+        "No telemetry connected.\nUse --demo for synthetic data."
+    };
+    let operations = if app.state.demo {
+        "Cargo      1,842 / 5,000 m³\nISK/hr     4.2 M (estimate)"
+    } else {
+        "No operational estimates available."
+    };
+    if class == LayoutClass::Compact {
+        frame.render_widget(
+            Paragraph::new(format!("{telemetry}\n\n{operations}"))
+                .wrap(Wrap { trim: false })
+                .scroll((app.state.scroll, 0)),
+            area,
+        );
+        return;
+    }
+    let widths = if class == LayoutClass::Expanded {
+        [Constraint::Percentage(45), Constraint::Percentage(55)]
+    } else {
+        [Constraint::Percentage(50), Constraint::Percentage(50)]
+    };
+    let columns = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints(widths)
+        .split(area);
+    frame.render_widget(
+        Paragraph::new(telemetry)
+            .block(Block::default().title(" telemetry "))
+            .wrap(Wrap { trim: false }),
+        columns[0],
+    );
+    frame.render_widget(
+        Paragraph::new(operations)
+            .block(Block::default().title(" operations "))
+            .wrap(Wrap { trim: false }),
+        columns[1],
+    );
+}
+
+fn terminal_too_small(frame: &mut Frame, area: Rect) {
+    let full = format!(
+        "TERMINAL TOO SMALL\n\nCurrent:   {} × {}\nRequired:  {MIN_WIDTH} × {MIN_HEIGHT}\n\nResize to continue",
+        area.width, area.height
+    );
+    let medium = format!(
+        "TOO SMALL\n{}×{} / {MIN_WIDTH}×{MIN_HEIGHT}\nResize",
+        area.width, area.height
+    );
+    let tiny = format!("{}×{}", area.width, area.height);
+    let (text, width, height) = if area.width >= 24 && area.height >= 8 {
+        (full, area.width.min(28), area.height.min(7))
+    } else if area.width >= 10 && area.height >= 3 {
+        (medium, area.width, area.height.min(3))
+    } else {
+        (tiny, area.width, area.height)
+    };
+    let warning = Rect {
+        x: area.x + area.width.saturating_sub(width) / 2,
+        y: area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    };
+    frame.render_widget(
+        Paragraph::new(text)
+            .alignment(ratatui::layout::Alignment::Center)
+            .wrap(Wrap { trim: true }),
+        warning,
     );
 }
 
@@ -251,9 +350,86 @@ mod tests {
 
     #[test]
     fn target_sizes() {
-        for (w, h) in [(32, 40), (40, 60), (48, 80), (64, 100), (80, 40)] {
+        for (w, h) in [
+            (1, 1),
+            (20, 10),
+            (31, 40),
+            (32, 19),
+            (32, 20),
+            (40, 60),
+            (59, 80),
+            (60, 80),
+            (80, 24),
+            (99, 60),
+            (100, 60),
+            (120, 40),
+            (160, 50),
+        ] {
             draw(w, h);
         }
+    }
+
+    #[test]
+    fn too_small_warning_is_rendered() {
+        let backend = TestBackend::new(24, 16);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let app = App::new(
+            AppState::new(Page::Dashboard, true),
+            InputEngine::default(),
+            Arc::new(MockBackend),
+        );
+        terminal.draw(|frame| render(frame, &app)).unwrap();
+        let content = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect::<String>();
+        assert!(content.contains("TERMINAL TOO SMALL"));
+        assert!(content.contains("24 × 16"));
+    }
+
+    #[test]
+    fn repeated_resizes_preserve_state() {
+        let backend = TestBackend::new(40, 60);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::new(
+            AppState::new(Page::Advisor, true),
+            InputEngine::default(),
+            Arc::new(MockBackend),
+        );
+        app.state.scroll = 7;
+        app.state.selected = 3;
+        for (width, height) in [(1, 1), (100, 60), (20, 10), (40, 60)] {
+            terminal
+                .resize(Rect::new(0, 0, width, height))
+                .expect("resize");
+            terminal.draw(|frame| render(frame, &app)).unwrap();
+        }
+        assert_eq!(app.state.page, Page::Advisor);
+        assert_eq!(app.state.scroll, 7);
+        assert_eq!(app.state.selected, 3);
+    }
+
+    #[tokio::test]
+    async fn resize_during_running_request() {
+        let backend = TestBackend::new(40, 60);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::new(
+            AppState::new(Page::Advisor, true),
+            InputEngine::default(),
+            Arc::new(MockBackend),
+        );
+        app.start_ai("mining".into(), eventually_ai::PromptPolicy::Ask);
+        assert_eq!(app.state.ai, AiActivity::Running);
+        terminal.resize(Rect::new(0, 0, 20, 10)).unwrap();
+        terminal.draw(|frame| render(frame, &app)).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        app.drain_ai();
+        terminal.resize(Rect::new(0, 0, 100, 60)).unwrap();
+        terminal.draw(|frame| render(frame, &app)).unwrap();
+        assert_eq!(app.state.ai, AiActivity::Completed);
     }
     #[test]
     fn advisor_wraps() {
@@ -264,7 +440,46 @@ mod tests {
             InputEngine::default(),
             Arc::new(MockBackend),
         );
-        app.messages.push(ChatMessage::Assistant("# Heading\n- a very long narrow response with **emphasis** and [link](https://example.test)".into()));
+        app.messages.push(ChatMessage::Assistant(format!(
+            "# Heading\n- a very long narrow response with **emphasis** and [link](https://example.test)\n{}",
+            "x".repeat(500)
+        )));
         terminal.draw(|frame| render(frame, &app)).unwrap();
+        let content = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect::<String>();
+        assert!(content.contains("backend: mock"));
+    }
+
+    #[test]
+    fn layout_variants_share_dashboard_content() {
+        for (width, expected_class) in [
+            (40, LayoutClass::Compact),
+            (80, LayoutClass::Standard),
+            (120, LayoutClass::Expanded),
+        ] {
+            let backend = TestBackend::new(width, 40);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let app = App::new(
+                AppState::new(Page::Dashboard, true),
+                InputEngine::default(),
+                Arc::new(MockBackend),
+            );
+            terminal.draw(|frame| render(frame, &app)).unwrap();
+            assert_eq!(LayoutClass::classify(width, 40), expected_class);
+            let content = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>();
+            assert!(content.contains("Venture"));
+            assert!(content.contains("1,842"));
+        }
     }
 }

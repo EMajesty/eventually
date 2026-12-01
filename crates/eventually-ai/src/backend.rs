@@ -36,6 +36,8 @@ pub enum AiError {
     Timeout(Duration),
     #[error("subprocess I/O: {0}")]
     Io(#[from] std::io::Error),
+    #[error("Codex executable not found: {0}")]
+    ExecutableNotFound(std::path::PathBuf),
     #[error("subprocess exited unsuccessfully: {status}; {stderr}")]
     Nonzero { status: String, stderr: String },
     #[error("protocol ended before turn.completed")]
@@ -45,6 +47,8 @@ pub enum AiError {
 }
 #[async_trait]
 pub trait AiBackend: Send + Sync {
+    fn name(&self) -> &'static str;
+
     async fn run(
         &self,
         request: AiRequest,
@@ -56,6 +60,10 @@ pub trait AiBackend: Send + Sync {
 pub struct MockBackend;
 #[async_trait]
 impl AiBackend for MockBackend {
+    fn name(&self) -> &'static str {
+        "mock"
+    }
+
     async fn run(
         &self,
         request: AiRequest,

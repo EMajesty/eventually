@@ -9,7 +9,7 @@ warning = "yellow"
 error = "red"
 
 [ai]
-backend = "mock"
+backend = "codex"
 codex_executable = "codex"
 timeout_seconds = 120
 max_line_bytes = 1048576

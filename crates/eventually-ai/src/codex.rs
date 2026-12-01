@@ -47,6 +47,10 @@ impl CodexBackend {
 }
 #[async_trait]
 impl AiBackend for CodexBackend {
+    fn name(&self) -> &'static str {
+        "codex"
+    }
+
     async fn run(
         &self,
         request: AiRequest,
@@ -86,7 +90,13 @@ impl AiBackend for CodexBackend {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut child = cmd.spawn()?;
+        let mut child = cmd.spawn().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                AiError::ExecutableNotFound(self.options.executable.clone())
+            } else {
+                AiError::Io(error)
+            }
+        })?;
         let mut stdin = child
             .stdin
             .take()
@@ -275,5 +285,28 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(20)).await;
         c.send(true).unwrap();
         assert!(matches!(task.await.unwrap(), Err(AiError::Cancelled)))
+    }
+
+    #[tokio::test]
+    async fn missing_executable_is_explicit() {
+        let (tx, _events) = mpsc::channel(8);
+        let (_cancel, rx) = watch::channel(false);
+        let options = CodexOptions {
+            executable: PathBuf::from("/definitely/missing/eventually-codex"),
+            ..CodexOptions::default()
+        };
+        assert!(matches!(
+            CodexBackend::new(options)
+                .run(
+                    AiRequest {
+                        prompt: "x".into(),
+                        policy: crate::PromptPolicy::Ask,
+                    },
+                    tx,
+                    rx,
+                )
+                .await,
+            Err(AiError::ExecutableNotFound(_))
+        ));
     }
 }

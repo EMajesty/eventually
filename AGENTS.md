@@ -15,6 +15,12 @@ inspection, automated game input, credential capture, or secret logging.
 - Use bounded channels/buffers and make dependencies injectable.
 - Keep terminal restoration and child-process cleanup correct on every exit.
 - Do not add a future-feature crate until it has implemented functionality.
+- Keep breakpoints in eventually-tui/src/layout.rs. Rendering must classify
+  actual terminal cells and remain safe for every nonzero width and height.
+- TooSmall rendering is presentation-only: never reset state, modes, scroll,
+  history, or asynchronous work in response to a resize.
+- Codex is the normal default. Mock output requires demo mode, explicit
+  configuration, or test injection; never silently fall back to it.
 
 ## Required checks
 

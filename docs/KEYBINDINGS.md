@@ -6,7 +6,7 @@
 |---|---|
 | j / k | Move selection |
 | h / l, Shift+Tab / Tab | Previous / next panel |
-| gg / G | First / last entry |
+| gg / G | First entry / newest advisor message |
 | Ctrl+d / Ctrl+u | Half-page down / up |
 | Ctrl+f / Ctrl+b | Full-page down / up |
 | Enter | Inspect or activate |

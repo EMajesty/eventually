@@ -43,11 +43,8 @@ async fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
-    let mut config = Config::load(cli.config.as_deref()).context("configuration")?;
-    if cli.demo {
-        config.ai.backend = AiBackendKind::Mock;
-    }
-    let backend = make_backend(&config);
+    let config = Config::load(cli.config.as_deref()).context("configuration")?;
+    let backend = make_backend(&config, cli.demo);
     if let Some(command) = cli.command {
         let (prompt, policy) = match command {
             Command::Ask { prompt } => (prompt, PromptPolicy::Ask),
@@ -95,8 +92,16 @@ fn apply_bindings(input: &mut InputEngine, config: &Config) -> Result<()> {
     Ok(())
 }
 
-fn make_backend(config: &Config) -> Arc<dyn AiBackend> {
-    match config.ai.backend {
+fn effective_backend(config: &Config, demo: bool) -> AiBackendKind {
+    if demo {
+        AiBackendKind::Mock
+    } else {
+        config.ai.backend
+    }
+}
+
+fn make_backend(config: &Config, demo: bool) -> Arc<dyn AiBackend> {
+    match effective_backend(config, demo) {
         AiBackendKind::Mock => Arc::new(MockBackend),
         AiBackendKind::Codex => Arc::new(CodexBackend::new(CodexOptions {
             executable: config.ai.codex_executable.clone(),
@@ -126,4 +131,24 @@ async fn headless(backend: Arc<dyn AiBackend>, prompt: String, policy: PromptPol
         }
     }
     task.await.context("AI task failed")?.context("AI request")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backend_precedence_is_explicit() {
+        let mut config = Config::default();
+        assert_eq!(effective_backend(&config, false), AiBackendKind::Codex);
+        assert_eq!(make_backend(&config, false).name(), "codex");
+
+        config.ai.backend = AiBackendKind::Mock;
+        assert_eq!(effective_backend(&config, false), AiBackendKind::Mock);
+        assert_eq!(make_backend(&config, false).name(), "mock");
+
+        config.ai.backend = AiBackendKind::Codex;
+        assert_eq!(effective_backend(&config, true), AiBackendKind::Mock);
+        assert_eq!(make_backend(&config, true).name(), "mock");
+    }
 }
