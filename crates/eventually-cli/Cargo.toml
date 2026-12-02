@@ -22,6 +22,7 @@ eventually-tui = { path = "../eventually-tui" }
 eventually-universe = { path = "../eventually-universe" }
 eventually-mining = { path = "../eventually-mining" }
 eventually-market = { path = "../eventually-market" }
+eventually-navigation = { path = "../eventually-navigation" }
 rust_decimal.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

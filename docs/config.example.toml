@@ -77,5 +77,23 @@ broker_fee_percent = 3.0
 hauling_cost_per_jump = 0.0
 seconds_per_jump = 60
 
+[navigation]
+default_strategy = "shortest"
+maximum_jumps = 100
+nearby_jumps = 5
+highsec_only = false
+avoided_systems = []
+avoided_regions = []
+security_weight = 2.0
+ship_kill_weight = 0.35
+pod_kill_weight = 0.8
+low_traffic_weight = 0.2
+stale_penalty = 0.5
+missing_data_penalty = 1.0
+intelligence_retention_days = 30
+seconds_per_jump = 60
+# Explicit opt-in; reauthorize after enabling.
+waypoint_enabled = false
+
 [keybindings]
 # "normal.z" = "dashboard"

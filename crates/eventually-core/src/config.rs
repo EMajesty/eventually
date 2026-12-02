@@ -99,6 +99,46 @@ pub struct TradingSettings {
     pub hauling_cost_per_jump: f64,
     pub seconds_per_jump: u64,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NavigationSettings {
+    pub default_strategy: String,
+    pub maximum_jumps: u16,
+    pub nearby_jumps: u16,
+    pub highsec_only: bool,
+    pub avoided_systems: Vec<i64>,
+    pub avoided_regions: Vec<i64>,
+    pub security_weight: f64,
+    pub ship_kill_weight: f64,
+    pub pod_kill_weight: f64,
+    pub low_traffic_weight: f64,
+    pub stale_penalty: f64,
+    pub missing_data_penalty: f64,
+    pub intelligence_retention_days: u16,
+    pub seconds_per_jump: u64,
+    pub waypoint_enabled: bool,
+}
+impl Default for NavigationSettings {
+    fn default() -> Self {
+        Self {
+            default_strategy: "shortest".into(),
+            maximum_jumps: 100,
+            nearby_jumps: 5,
+            highsec_only: false,
+            avoided_systems: vec![],
+            avoided_regions: vec![],
+            security_weight: 2.,
+            ship_kill_weight: 0.35,
+            pod_kill_weight: 0.8,
+            low_traffic_weight: 0.2,
+            stale_penalty: 0.5,
+            missing_data_penalty: 1.,
+            intelligence_retention_days: 30,
+            seconds_per_jump: 60,
+            waypoint_enabled: false,
+        }
+    }
+}
 impl Default for TradingSettings {
     fn default() -> Self {
         Self {
@@ -225,6 +265,7 @@ pub struct Config {
     pub sde: SdeSettings,
     pub mining: MiningSettings,
     pub trading: TradingSettings,
+    pub navigation: NavigationSettings,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -239,6 +280,7 @@ impl Default for Config {
             sde: SdeSettings::default(),
             mining: MiningSettings::default(),
             trading: TradingSettings::default(),
+            navigation: NavigationSettings::default(),
         }
     }
 }
@@ -329,6 +371,29 @@ impl Config {
         {
             return Err(ConfigError::Validation(
                 "trading budget, cargo, scan size, or fees are invalid".into(),
+            ));
+        }
+        if self.navigation.maximum_jumps == 0
+            || self.navigation.nearby_jumps == 0
+            || self.navigation.intelligence_retention_days == 0
+            || self.navigation.seconds_per_jump == 0
+            || ![
+                self.navigation.security_weight,
+                self.navigation.ship_kill_weight,
+                self.navigation.pod_kill_weight,
+                self.navigation.low_traffic_weight,
+                self.navigation.stale_penalty,
+                self.navigation.missing_data_penalty,
+            ]
+            .into_iter()
+            .all(|x| x.is_finite() && x >= 0.0)
+            || !matches!(
+                self.navigation.default_strategy.as_str(),
+                "shortest" | "security-preferred" | "activity-aware"
+            )
+        {
+            return Err(ConfigError::Validation(
+                "navigation limits, strategy, or risk weights are invalid".into(),
             ));
         }
         Ok(())

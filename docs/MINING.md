@@ -92,3 +92,6 @@ safety.
 `Space n` opens mining. Existing j/k, gg/G, h/l, Tab, and Shift+Tab navigation
 applies. Practical headless commands include `eventually mine profile`,
 `eventually mine ores`, and `eventually mine plan --duration 60m`.
+
+M007 supplies static-gate jump distances for candidate and hauling routes. It
+does not infer live belt contents, temporary connections, competition, or safety.

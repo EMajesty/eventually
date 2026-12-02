@@ -74,6 +74,18 @@ pub struct Cached<T> {
     pub expires_at: i64,
     pub etag: Option<String>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaypointMode {
+    Replace,
+    Append,
+    Prepend,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WaypointOutcome {
+    Accepted,
+    Rejected { status: u16, message: String },
+    Uncertain(String),
+}
 
 #[derive(Clone)]
 pub struct EsiClient {
@@ -85,6 +97,59 @@ pub struct EsiClient {
 }
 
 impl EsiClient {
+    /// Performs one non-retried ESI UI write. Transport errors are uncertain:
+    /// the server may have accepted the request before the connection failed.
+    pub async fn set_waypoint(
+        &self,
+        access_token: &str,
+        destination_id: i64,
+        mode: WaypointMode,
+    ) -> Result<WaypointOutcome, EsiError> {
+        let base = reqwest::Url::parse(&self.config.base_url)
+            .map_err(|e| EsiError::Config(e.to_string()))?;
+        let mut url = base
+            .join("ui/autopilot/waypoint")
+            .map_err(|e| EsiError::Config(e.to_string()))?;
+        if url.origin() != base.origin() {
+            return Err(EsiError::Config(
+                "refusing to send bearer token outside configured ESI origin".into(),
+            ));
+        }
+        let (begin, clear) = match mode {
+            WaypointMode::Replace => (false, true),
+            WaypointMode::Append => (false, false),
+            WaypointMode::Prepend => (true, false),
+        };
+        url.query_pairs_mut()
+            .append_pair("add_to_beginning", if begin { "true" } else { "false" })
+            .append_pair(
+                "clear_other_waypoints",
+                if clear { "true" } else { "false" },
+            )
+            .append_pair("destination_id", &destination_id.to_string());
+        let _permit = self
+            .permits
+            .acquire()
+            .await
+            .map_err(|_| EsiError::Cancelled)?;
+        let response = match self
+            .http
+            .post(url)
+            .bearer_auth(access_token)
+            .header("X-Compatibility-Date", &self.config.compatibility_date)
+            .send()
+            .await
+        {
+            Ok(x) => x,
+            Err(e) => return Ok(WaypointOutcome::Uncertain(truncate(&e.to_string(), 256))),
+        };
+        if response.status().is_success() {
+            return Ok(WaypointOutcome::Accepted);
+        }
+        let status = response.status().as_u16();
+        let message = truncate(&response.text().await.unwrap_or_default(), 256);
+        Ok(WaypointOutcome::Rejected { status, message })
+    }
     pub fn new(config: EsiConfig, storage: Storage) -> Result<Self, EsiError> {
         if config.max_concurrency == 0 {
             return Err(EsiError::Config("max_concurrency must be positive".into()));

@@ -888,6 +888,7 @@ dependencies = [
  "eventually-esi",
  "eventually-market",
  "eventually-mining",
+ "eventually-navigation",
  "eventually-storage",
  "eventually-tui",
  "eventually-universe",
@@ -950,6 +951,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "eventually-navigation"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "eventually-storage"
 version = "0.1.0"
 dependencies = [
@@ -971,6 +980,7 @@ dependencies = [
  "eventually-esi",
  "eventually-market",
  "eventually-mining",
+ "eventually-navigation",
  "eventually-storage",
  "eventually-universe",
  "futures",

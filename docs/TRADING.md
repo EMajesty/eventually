@@ -70,6 +70,10 @@ establish a defensible cost basis.
 
 Official references:
 
+M007 supplies deterministic local routes for security/avoidance enforcement
+and complete hauling-path inspection. Route duration and order persistence
+remain assumptions, not guaranteed profit.
+
 - <https://developers.eveonline.com/api-explorer>
 - <https://developers.eveonline.com/blog/market-orders-rate-limit-rolls-out-on-february-24-2026>
 - <https://support.eveonline.com/hc/en-us/articles/203218962-Broker-Fee-and-Sales-Tax>

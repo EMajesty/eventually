@@ -22,6 +22,11 @@ The host, port, path, and spelling must equal a registered redirect. The port an
 
 M003 requests only these read scopes: `esi-location.read_location.v1`, `esi-location.read_ship_type.v1`, `esi-location.read_online.v1`, `esi-skills.read_skills.v1`, `esi-skills.read_skillqueue.v1`, `esi-wallet.read_character_wallet.v1`, `esi-assets.read_assets.v1`, `esi-industry.read_character_mining.v1`, and `esi-markets.read_character_orders.v1`. Wallet balance, journal, and transaction endpoints use the character-wallet scope. Missing grants remain unavailable. Use `:auth scopes` and `:auth renew` after changing registered permissions.
 
+M007 optionally requests `esi-ui.write_waypoint.v1` only when
+`navigation.waypoint_enabled = true`. Existing users enable it deliberately and
+run `:auth renew`; all read-only functionality remains usable without it. See
+[NAVIGATION.md](NAVIGATION.md) for confirmation and write-failure semantics.
+
 ## Security model
 
 Discovery comes from `https://login.eveonline.com/.well-known/oauth-authorization-server`. Authorization uses a cryptographically random state and PKCE verifier with S256. The callback accepts one bounded request from loopback, matches the exact path and state, and never logs its authorization code. Access tokens must be RS256-signed by a current discovered JWKS key, unexpired, issued by the discovered issuer, addressed to both the configured client ID and `EVE Online`, and have a `CHARACTER:EVE:<id>` subject. JWKS is refetched for each validation, which handles signing-key rotation conservatively.

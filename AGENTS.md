@@ -51,6 +51,13 @@ inspection, automated game input, credential capture, or secret logging.
   output but must not replace deterministic calculations.
 - eventually-market: deterministic order execution, trading finance, liquidity,
   opportunity filtering, and route-compatible basket optimization. It owns no I/O.
+- eventually-navigation: deterministic graph validation, constrained routing,
+  relative-risk components, nearby traversal, and multi-stop planning. It owns
+  no I/O, application state, Ratatui types, or AI behavior.
+- Route security rules are hard constraints. Relative risk is transparent and
+  comparative, never a calibrated safety probability.
+- ESI writes require explicit user intent and confirmation. AI must never
+  trigger waypoint effects, and ambiguous write failures must not be retried.
 
 ## Delivery workflow
 

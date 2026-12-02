@@ -795,6 +795,15 @@ impl UniverseDb {
     pub async fn adjacent(&self, id: i64) -> Result<Vec<SolarSystem>> {
         Ok(sqlx::query("SELECT DISTINCT s.id,s.name,s.constellation_id,s.region_id,s.security_status FROM stargates g JOIN solar_systems s ON s.id=g.destination_system_id WHERE g.system_id=? ORDER BY s.name").bind(id).fetch_all(&self.pool).await?.into_iter().map(|r|SolarSystem{id:r.get(0),name:r.get(1),constellation_id:r.get(2),region_id:r.get(3),security_status:r.get(4)}).collect())
     }
+    /// Loads the static systems needed to construct an offline navigation graph.
+    pub async fn navigation_systems(&self) -> Result<Vec<(SolarSystem, u32)>> {
+        Ok(sqlx::query("SELECT s.id,s.name,s.constellation_id,s.region_id,s.security_status,COUNT(n.id) FROM solar_systems s LEFT JOIN stations n ON n.system_id=s.id GROUP BY s.id ORDER BY s.id")
+            .fetch_all(&self.pool).await?.into_iter().map(|r|(SolarSystem{id:r.get(0),name:r.get(1),constellation_id:r.get(2),region_id:r.get(3),security_status:r.get(4)},r.get::<i64,_>(5) as u32)).collect())
+    }
+    pub async fn stargate_connections(&self) -> Result<Vec<StargateConnection>> {
+        Ok(sqlx::query("SELECT DISTINCT system_id,destination_system_id FROM stargates WHERE system_id<>destination_system_id ORDER BY system_id,destination_system_id")
+            .fetch_all(&self.pool).await?.into_iter().map(|r|StargateConnection{from_system_id:r.get(0),to_system_id:r.get(1)}).collect())
+    }
     pub async fn within_jumps(
         &self,
         start: i64,

@@ -46,7 +46,26 @@ pub enum Command {
     Agent(String),
     Mine(MiningCommand),
     Trade(TradingCommand),
+    Nearby { jumps: u16, highsec: bool },
+    Waypoint(WaypointCommand),
+    Bookmark(BookmarkCommand),
     Quit,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WaypointCommand {
+    Enable,
+    Set {
+        destination: String,
+        append: bool,
+        confirmed: bool,
+    },
+    Status,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BookmarkCommand {
+    Add(String),
+    Remove(String),
+    List,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TradingCommand {
@@ -143,6 +162,54 @@ impl CommandRegistry {
                     Command::Navigate(Page::Navigation)
                 }
             }
+            "nearby" => {
+                let jumps = args
+                    .windows(2)
+                    .find(|x| x[0] == "--jumps")
+                    .and_then(|x| x[1].parse().ok())
+                    .unwrap_or(5);
+                Command::Nearby {
+                    jumps,
+                    highsec: args.iter().any(|x| x == "--highsec"),
+                }
+            }
+            "waypoint" => match args.get(1).map(String::as_str) {
+                Some("enable") => Command::Waypoint(WaypointCommand::Enable),
+                Some("status") => Command::Waypoint(WaypointCommand::Status),
+                Some(mode @ ("set" | "append")) => {
+                    let confirmed = args.last().is_some_and(|x| x == "confirm");
+                    let end = args.len() - usize::from(confirmed);
+                    if end <= 2 {
+                        return Err(CommandError::Invalid(
+                            "waypoint set/append requires a destination".into(),
+                        ));
+                    }
+                    Command::Waypoint(WaypointCommand::Set {
+                        destination: args[2..end].join(" "),
+                        append: mode == "append",
+                        confirmed,
+                    })
+                }
+                _ => {
+                    return Err(CommandError::Invalid(
+                        "waypoint expects enable, set, append, or status".into(),
+                    ));
+                }
+            },
+            "bookmark" => match args.get(1).map(String::as_str) {
+                Some("add") if args.len() > 2 => {
+                    Command::Bookmark(BookmarkCommand::Add(args[2..].join(" ")))
+                }
+                Some("remove") if args.len() > 2 => {
+                    Command::Bookmark(BookmarkCommand::Remove(args[2..].join(" ")))
+                }
+                Some("list") => Command::Bookmark(BookmarkCommand::List),
+                _ => {
+                    return Err(CommandError::Invalid(
+                        "bookmark expects add <system>, remove <system>, or list".into(),
+                    ));
+                }
+            },
             "fit" => Command::Navigate(Page::Fittings),
             "skills" => Command::Navigate(Page::Skills),
             "wallet" => Command::Navigate(Page::Wallet),
@@ -618,5 +685,32 @@ mod tests {
         );
         assert!(r.parse(":trade scan --budget 5mb").is_err());
         assert!(r.parse(":trade watch add").is_err());
+    }
+    #[test]
+    fn navigation_commands_require_explicit_waypoint_confirmation() {
+        let mut r = CommandRegistry::default();
+        assert_eq!(
+            r.parse(":nearby --jumps 7 --highsec").unwrap().command,
+            Command::Nearby {
+                jumps: 7,
+                highsec: true
+            }
+        );
+        assert_eq!(
+            r.parse(":waypoint append Jita confirm").unwrap().command,
+            Command::Waypoint(WaypointCommand::Set {
+                destination: "Jita".into(),
+                append: true,
+                confirmed: true
+            })
+        );
+        assert_eq!(
+            r.parse(":waypoint set Jita").unwrap().command,
+            Command::Waypoint(WaypointCommand::Set {
+                destination: "Jita".into(),
+                append: false,
+                confirmed: false
+            })
+        );
     }
 }

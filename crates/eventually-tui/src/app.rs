@@ -4,11 +4,15 @@ use eventually_core::{
     Action, AiActivity, AppState, Command, CommandRegistry, Freshness, InputEngine, InputEvent,
     Key, Mode, Page, ThemeConfig,
 };
-use eventually_esi::{DataSource, EsiClient, models::RoutePreference};
+use eventually_esi::{DataSource, EsiClient};
 use eventually_mining::{
     Completeness as MiningCompleteness, CubicMetres, Freshness as MiningFreshness, MiningModule,
     OreValuation, Percent, PriceQuote, SessionPlan, ValuationKind, ValueSource, VesselProfile,
     YieldEstimate,
+};
+use eventually_navigation::{
+    Connection as NavConnection, Constraints as NavConstraints, Graph as NavGraph, RiskWeights,
+    Strategy as NavStrategy, System as NavSystem,
 };
 use eventually_universe::{
     Attribute, EntityKind, Item, Progress, RequirementStatus, SdeManager, UniverseDb,
@@ -73,10 +77,12 @@ enum EsiEvent {
         source: DataSource,
         fetched_at: i64,
     },
-    Route {
+    LocalRoute {
         destination: String,
-        systems: eventually_esi::Cached<Vec<i64>>,
+        systems: Vec<i64>,
+        detail: String,
     },
+    Waypoint(String),
     CacheCount(i64),
     CacheCleared(u64),
     CharacterTelemetry {
@@ -168,6 +174,7 @@ pub struct App {
     trading_rx: mpsc::Receiver<TradingEvent>,
     trading_cancel: Option<CancellationToken>,
     trading_config: eventually_core::TradingSettings,
+    navigation_config: eventually_core::NavigationSettings,
     context_enabled: bool,
     context_max_bytes: usize,
     static_context_enabled: bool,
@@ -247,6 +254,7 @@ impl App {
             trading_rx,
             trading_cancel: None,
             trading_config: eventually_core::TradingSettings::default(),
+            navigation_config: eventually_core::NavigationSettings::default(),
             context_enabled: true,
             context_max_bytes: 4096,
             static_context_enabled: true,
@@ -306,6 +314,11 @@ impl App {
     #[must_use]
     pub fn with_trading_config(mut self, config: eventually_core::TradingSettings) -> Self {
         self.trading_config = config;
+        self
+    }
+    #[must_use]
+    pub fn with_navigation_config(mut self, config: eventually_core::NavigationSettings) -> Self {
+        self.navigation_config = config;
         self
     }
 
@@ -556,6 +569,13 @@ impl App {
                 }
                 Command::Region(name) => self.select_region(name),
                 Command::Route(arguments) => self.lookup_route(arguments),
+                Command::Nearby{jumps,highsec}=>self.nearby(jumps,highsec),
+                Command::Waypoint(command)=>match command {
+                    eventually_core::command::WaypointCommand::Enable=>self.state.status="Waypoint writes are opt-in. Set [navigation] waypoint_enabled=true and run :auth renew to grant esi-ui.write_waypoint.v1.".into(),
+                    eventually_core::command::WaypointCommand::Status=>self.state.status=format!("waypoint capability {}",if self.navigation_config.waypoint_enabled{"enabled; authorization and confirmation still required"}else{"disabled"}),
+                    eventually_core::command::WaypointCommand::Set{destination,append,confirmed}=>self.waypoint(destination,append,confirmed),
+                },
+                Command::Bookmark(command)=>self.bookmark(command),
                 Command::Refresh(scope) => match scope.as_deref() {
                     None => self.refresh_page(true),
                     Some("status") => self.refresh_status(true),
@@ -1691,7 +1711,8 @@ impl App {
         });
     }
     fn lookup_route(&mut self, args: Vec<String>) {
-        let Some(client) = self.esi.clone() else {
+        let Some(db) = self.universe.clone() else {
+            self.state.error = Some("install the SDE for offline local routing".into());
             return;
         };
         let (selected_id, selected_name) = (
@@ -1702,49 +1723,191 @@ impl App {
             return;
         }
         self.state.navigate(Page::Navigation);
+        let cfg = self.navigation_config.clone();
+        let activity_storage = self.mining_storage.clone();
+        let compare = args.first().is_some_and(|x| x == "compare");
+        let highsec = args.iter().any(|x| x == "--highsec");
+        let aware = args.iter().any(|x| x == "--risk-aware");
+        let names: Vec<_> = args
+            .into_iter()
+            .filter(|x| !x.starts_with("--") && x != "compare")
+            .collect();
         self.spawn_esi(async move {
-            let (origin_name, dest_name) = if args.len() == 1 {
+            let (origin_name, dest_name) = if names.len() == 1 {
                 let Some(origin) = selected_name else {
                     return EsiEvent::Error("select an origin system first".into());
                 };
-                (origin, args[0].clone())
+                (origin, names[0].clone())
             } else {
-                (args[0].clone(), args[1].clone())
+                (names[0].clone(), names[1].clone())
             };
-            let names = vec![origin_name.clone(), dest_name.clone()];
-            match client.resolve_ids(&names).await {
-                Ok(ids) => {
-                    let find = |n: &str| {
-                        ids.data
-                            .systems
-                            .iter()
-                            .find(|x| x.name.eq_ignore_ascii_case(n))
-                            .map(|x| x.id)
-                    };
-                    let origin = find(&origin_name).or(selected_id);
-                    let dest = find(&dest_name);
-                    match (origin, dest) {
-                        (Some(origin), Some(destination)) => {
-                            let req = eventually_esi::models::RouteRequest {
-                                origin,
-                                destination,
-                                preference: RoutePreference::Shorter,
-                                security_penalty: 50,
-                            };
-                            client
-                                .route(&req)
-                                .await
-                                .map(|systems| EsiEvent::Route {
-                                    destination: dest_name,
-                                    systems,
-                                })
-                                .unwrap_or_else(|e| EsiEvent::Error(e.to_string()))
-                        }
-                        _ => EsiEvent::Error("route system name not found".into()),
+            let resolve=async |name:&str|db.search(name,8).await.ok()?.into_iter().find(|x|x.kind==EntityKind::System&&x.name.eq_ignore_ascii_case(name)).map(|x|x.id);
+            let origin=resolve(&origin_name).await.or(selected_id);let destination=resolve(&dest_name).await;
+            let (Some(origin),Some(destination))=(origin,destination) else{return EsiEvent::Error("route system name not found".into())};
+            let systems=match db.navigation_systems().await{Ok(x)=>x,Err(e)=>return EsiEvent::Error(e.to_string())};let edges=match db.stargate_connections().await{Ok(x)=>x,Err(e)=>return EsiEvent::Error(e.to_string())};
+            let graph=match NavGraph::new(systems.into_iter().map(|(s,n)|NavSystem{id:s.id,name:s.name,constellation_id:s.constellation_id,region_id:s.region_id,security:s.security_status,npc_stations:n}),edges.into_iter().map(|e|NavConnection{from:e.from_system_id,to:e.to_system_id})){Ok(x)=>x,Err(e)=>return EsiEvent::Error(e.to_string())};
+            let constraints=NavConstraints{highsec_only:highsec||cfg.highsec_only,avoided_systems:cfg.avoided_systems.iter().copied().collect(),avoided_regions:cfg.avoided_regions.iter().copied().collect(),required_stops:vec![],maximum_jumps:cfg.maximum_jumps};
+            let weights=RiskWeights{security:cfg.security_weight,ship_kills:cfg.ship_kill_weight,pod_kills:cfg.pod_kill_weight,low_traffic:cfg.low_traffic_weight,stale:cfg.stale_penalty,missing:cfg.missing_data_penalty};
+            let now=eventually_storage::unix_now();let intel=if let Some(storage)=activity_storage{storage.latest_activity(now-i64::from(cfg.intelligence_retention_days)*86_400).await.unwrap_or_default().into_iter().map(|o|(o.system_id,eventually_navigation::Observation{ship_kills:o.ship_kills.unwrap_or_default().max(0) as u32,pod_kills:o.pod_kills.unwrap_or_default().max(0) as u32,npc_kills:o.npc_kills.unwrap_or_default().max(0) as u32,jumps:o.jumps.unwrap_or_default().max(0) as u32,age_seconds:now.saturating_sub(o.source_timestamp) as u64})).collect()}else{std::collections::HashMap::new()};
+            let strategy=if aware{NavStrategy::ActivityAware}else if highsec{NavStrategy::SecurityPreferred}else{NavStrategy::Shortest};
+            match graph.route(origin,destination,&constraints,strategy,&intel,weights){Ok(r)=>{let extra=if compare{match graph.route(origin,destination,&constraints,NavStrategy::SecurityPreferred,&intel,weights){Ok(s)=>format!(" · security-preferred {} jumps",s.jumps),Err(_)=>" · security route unavailable".into()}}else{String::new()};EsiEvent::LocalRoute{destination:dest_name,systems:r.systems,detail:format!("local {strategy:?} · {} jumps · lowest security {:.2} · relative risk {:.2} · {} systems missing intelligence{extra}",r.jumps,r.lowest_security,r.relative_risk,r.missing_intelligence)}}Err(e)=>EsiEvent::Error(e.to_string())}
+        });
+    }
+    fn nearby(&mut self, jumps: u16, highsec: bool) {
+        let Some(db) = self.universe.clone() else {
+            self.state.error = Some("install the SDE for nearby searches".into());
+            return;
+        };
+        let Some(origin) = self.state.public.selected_system_id else {
+            self.state.error = Some("select an origin system first".into());
+            return;
+        };
+        let tx = self.esi_tx.clone();
+        tokio::spawn(async move {
+            let event = async {
+                let systems = db.navigation_systems().await.map_err(|e| e.to_string())?;
+                let edges = db.stargate_connections().await.map_err(|e| e.to_string())?;
+                let graph = NavGraph::new(
+                    systems.into_iter().map(|(s, n)| NavSystem {
+                        id: s.id,
+                        name: s.name,
+                        constellation_id: s.constellation_id,
+                        region_id: s.region_id,
+                        security: s.security_status,
+                        npc_stations: n,
+                    }),
+                    edges.into_iter().map(|e| NavConnection {
+                        from: e.from_system_id,
+                        to: e.to_system_id,
+                    }),
+                )
+                .map_err(|e| e.to_string())?;
+                let c = NavConstraints {
+                    highsec_only: highsec,
+                    maximum_jumps: jumps,
+                    ..Default::default()
+                };
+                let rows = graph.nearby(origin, jumps, &c);
+                Ok::<_, String>(EsiEvent::Waypoint(format!(
+                    "{} systems within {jumps} jumps{}: {}",
+                    rows.len(),
+                    if highsec { " (highsec only)" } else { "" },
+                    rows.iter()
+                        .take(8)
+                        .map(|x| format!("{} ({})", x.system.name, x.jumps))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )))
+            }
+            .await
+            .unwrap_or_else(EsiEvent::Error);
+            let _ = tx.send(event).await;
+        });
+    }
+    fn bookmark(&mut self, command: eventually_core::command::BookmarkCommand) {
+        let Some(storage) = self.mining_storage.clone() else {
+            return;
+        };
+        let universe = self.universe.clone();
+        let tx = self.esi_tx.clone();
+        tokio::spawn(async move {
+            let result = async {
+                match command {
+                    eventually_core::command::BookmarkCommand::List => {
+                        let rows = storage
+                            .navigation_bookmarks()
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Ok(format!(
+                            "bookmarks: {}",
+                            rows.into_iter()
+                                .map(|(_, n)| n)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ))
+                    }
+                    eventually_core::command::BookmarkCommand::Add(name) => {
+                        let db = universe.ok_or("SDE unavailable")?;
+                        let item = db
+                            .search(&name, 8)
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .into_iter()
+                            .find(|x| {
+                                x.kind == EntityKind::System && x.name.eq_ignore_ascii_case(&name)
+                            })
+                            .ok_or("system not found")?;
+                        storage
+                            .add_navigation_bookmark(item.id, &item.name)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Ok(format!("bookmarked {}", item.name))
+                    }
+                    eventually_core::command::BookmarkCommand::Remove(name) => {
+                        let db = universe.ok_or("SDE unavailable")?;
+                        let item = db
+                            .search(&name, 8)
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .into_iter()
+                            .find(|x| {
+                                x.kind == EntityKind::System && x.name.eq_ignore_ascii_case(&name)
+                            })
+                            .ok_or("system not found")?;
+                        storage
+                            .remove_navigation_bookmark(item.id)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Ok(format!("removed bookmark {}", item.name))
                     }
                 }
-                Err(e) => EsiEvent::Error(e.to_string()),
             }
+            .await;
+            let _ = tx
+                .send(
+                    result
+                        .map(EsiEvent::Waypoint)
+                        .unwrap_or_else(EsiEvent::Error),
+                )
+                .await;
+        });
+    }
+    fn waypoint(&mut self, destination: String, append: bool, confirmed: bool) {
+        if !self.navigation_config.waypoint_enabled {
+            self.state.error = Some(
+                "waypoint capability is disabled; run :waypoint enable for instructions".into(),
+            );
+            return;
+        }
+        if !confirmed {
+            let mode = if append { "append" } else { "replace" };
+            self.state.status = format!(
+                "Confirm {mode} waypoint '{destination}' for the active character with :waypoint {mode} {destination} confirm"
+            );
+            return;
+        }
+        let (Some(id), Some(auth), Some(store), Some(client), Some(db)) = (
+            self.state.character.active_id,
+            self.auth.clone(),
+            self.credentials.clone(),
+            self.esi.clone(),
+            self.universe.clone(),
+        ) else {
+            self.state.error =
+                Some("active authorized character, ESI, and SDE are required".into());
+            return;
+        };
+        let tx = self.esi_tx.clone();
+        let storage = self.mining_storage.clone();
+        tokio::spawn(async move {
+            let result=async{let credential=auth.refresh(store.as_ref(),id).await.map_err(|e|e.to_string())?;if !credential.scopes.iter().any(|x|x=="esi-ui.write_waypoint.v1"){return Err("active character lacks esi-ui.write_waypoint.v1; reauthorize with waypoint opt-in".into())}let system=db.search(&destination,8).await.map_err(|e|e.to_string())?.into_iter().find(|x|x.kind==EntityKind::System&&x.name.eq_ignore_ascii_case(&destination)).ok_or("destination system not found")?;let mode=if append{eventually_esi::WaypointMode::Append}else{eventually_esi::WaypointMode::Replace};let outcome=client.set_waypoint(&credential.access_token,system.id,mode).await.map_err(|e|e.to_string())?;let (status,text)=match outcome{eventually_esi::WaypointOutcome::Accepted=>("accepted",format!("EVE accepted waypoint request for {}; the client chooses paths between waypoints",system.name)),eventually_esi::WaypointOutcome::Rejected{status,message}=>("failed",format!("waypoint rejected (HTTP {status}): {message}")),eventually_esi::WaypointOutcome::Uncertain(message)=>("uncertain",format!("waypoint result uncertain; not retried: {message}"))};if let Some(s)=storage{s.record_waypoint_request(id,system.id,&system.name,if append{"append"}else{"replace"},status,None).await.map_err(|e|e.to_string())?}Ok::<_,String>(text)}.await;
+            let _ = tx
+                .send(
+                    result
+                        .map(EsiEvent::Waypoint)
+                        .unwrap_or_else(EsiEvent::Error),
+                )
+                .await;
         });
     }
     fn refresh_page(&mut self, force: bool) {
@@ -2033,6 +2196,26 @@ impl App {
                     self.state.public.freshness = freshness(source);
                     self.state.public.last_sync = Some(fetched_at);
                     self.state.status = "public activity metrics updated".into();
+                    if let (Some(storage), Some(system_id)) = (
+                        self.mining_storage.clone(),
+                        self.state.public.selected_system_id,
+                    ) {
+                        let retention =
+                            i64::from(self.navigation_config.intelligence_retention_days) * 86_400;
+                        tokio::spawn(async move {
+                            let row = eventually_storage::ActivityObservation {
+                                system_id,
+                                source_timestamp: fetched_at,
+                                fetched_at,
+                                ship_kills: ship.map(|x| x as i64),
+                                pod_kills: pod.map(|x| x as i64),
+                                npc_kills: npc.map(|x| x as i64),
+                                jumps: jumps.map(|x| x as i64),
+                            };
+                            let _ = storage.record_activity(&row).await;
+                            let _ = storage.prune_activity(fetched_at - retention).await;
+                        });
+                    }
                 }
                 EsiEvent::Market {
                     reference,
@@ -2048,16 +2231,16 @@ impl App {
                     self.state.public.last_sync = Some(fetched_at);
                     self.state.status = "first page of regional orders updated".into();
                 }
-                EsiEvent::Route {
+                EsiEvent::LocalRoute {
                     destination,
                     systems,
+                    detail,
                 } => {
-                    self.state.public.route = systems.data;
+                    self.state.public.route = systems;
                     self.state.public.route_destination = Some(destination);
-                    self.state.public.freshness = freshness(systems.source);
-                    self.state.public.last_sync = Some(systems.fetched_at);
-                    self.state.status = "route updated; safety is not guaranteed".into();
+                    self.state.status = detail;
                 }
+                EsiEvent::Waypoint(message) => self.state.status = message,
                 EsiEvent::CacheCount(n) => {
                     self.state.public.cache_entries = n;
                     self.state.status = format!("cache contains {n} responses");

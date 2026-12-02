@@ -122,7 +122,7 @@ async fn main() -> Result<()> {
             client_id,
             redirect_uri: url::Url::parse(&config.auth.redirect_uri)?,
             discovery_url: url::Url::parse(&config.auth.discovery_url)?,
-            scopes: auth_scopes(),
+            scopes: auth_scopes(config.navigation.waypoint_enabled),
             timeout: std::time::Duration::from_secs(config.auth.timeout_seconds),
         })?;
         app = app.with_auth(
@@ -172,6 +172,7 @@ async fn main() -> Result<()> {
         );
         app = app.with_mining_availability(config.mining.available_ore_names.clone());
         app = app.with_trading_config(config.trading.clone());
+        app = app.with_navigation_config(config.navigation.clone());
         app.initial_refresh();
     }
     eventually_tui::run(app).await.context("terminal UI")
@@ -360,8 +361,8 @@ async fn headless_mine(config: &Config, args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-fn auth_scopes() -> Vec<String> {
-    [
+fn auth_scopes(waypoint_enabled: bool) -> Vec<String> {
+    let mut scopes = vec![
         "esi-location.read_location.v1",
         "esi-location.read_ship_type.v1",
         "esi-location.read_online.v1",
@@ -374,7 +375,11 @@ fn auth_scopes() -> Vec<String> {
     ]
     .into_iter()
     .map(str::to_owned)
-    .collect()
+    .collect::<Vec<_>>();
+    if waypoint_enabled {
+        scopes.push("esi-ui.write_waypoint.v1".into());
+    }
+    scopes
 }
 
 async fn make_esi(config: &Config) -> Result<EsiClient> {

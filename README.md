@@ -1,10 +1,13 @@
 # EVENTUALLY
 
 EVENTUALLY is a keyboard-driven, advisory EVE Online operations and
-intelligence terminal. M006 adds deterministic market execution, station-trade
-analysis, liquidity indicators, bounded opportunity scans, persistent
-watchlists, and route-compatible trade baskets. It never automates
+intelligence terminal. M007 adds offline SDE-backed constrained routing,
+transparent relative-risk comparison, nearby and multi-stop planning, and
+optional explicitly confirmed in-game waypoint writes. It never automates
 gameplay or inspects the game client.
+
+See [docs/NAVIGATION.md](docs/NAVIGATION.md) for algorithms, risk limitations,
+waypoint authorization, and commands.
 
 ## Quick start
 

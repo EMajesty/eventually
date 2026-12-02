@@ -12,6 +12,13 @@ the tolerant external protocol boundary and interchangeable asynchronous
 backends. eventually-tui coordinates effects and renders state without I/O.
 eventually-cli composes the binary and implements headless commands.
 
+eventually-navigation is a pure deterministic domain crate for graph
+validation, hard constraints, shortest/weighted search, transparent relative
+risk components, bounded traversal and multi-stop planning. It depends on
+neither HTTP, SQLite, Ratatui nor AI. Universe supplies graph records, storage
+persists observations and user state, ESI isolates waypoint effects, and the
+TUI coordinates them through typed events.
+
 eventually-universe owns current SDE manifest discovery, bounded streaming
 JSONL import, schema-versioned static storage, local search, typed entity and
 industry queries, skill traversal, and the stargate graph. Its replaceable

@@ -151,3 +151,37 @@ async fn pagination_stops_on_empty_page() {
     assert_eq!(pages.len(), 2);
     assert_eq!(count.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn waypoint_write_uses_exact_parameters_and_is_not_retried() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut b = [0; 4096];
+        let n = socket.read(&mut b).await.unwrap();
+        let _ = tx.send(String::from_utf8_lossy(&b[..n]).into_owned());
+        socket
+            .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    let c = client(format!("http://{addr}")).await;
+    assert_eq!(
+        c.set_waypoint("secret", 30000142, WaypointMode::Append)
+            .await
+            .unwrap(),
+        WaypointOutcome::Accepted
+    );
+    let request = rx.await.unwrap();
+    assert!(request.starts_with("POST /ui/autopilot/waypoint?"));
+    assert!(request.contains("add_to_beginning=false"));
+    assert!(request.contains("clear_other_waypoints=false"));
+    assert!(request.contains("destination_id=30000142"));
+    assert!(
+        request
+            .to_ascii_lowercase()
+            .contains("authorization: bearer secret")
+    );
+}

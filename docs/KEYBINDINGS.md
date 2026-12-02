@@ -37,6 +37,12 @@ Public data: `:status`, `:system <name>`, `:system info`, `:intel [system]`,
 `:cache status`, `:cache clear`, and `:esi status`. Destructive clearing
 requires `:cache clear confirm`.
 
+Navigation: `:route <destination> [--highsec|--risk-aware]`,
+`:route compare <destination>`, `:nearby --jumps N [--highsec]`,
+`:bookmark add|remove|list`, and `:waypoint enable|status|set|append`.
+Waypoint writes require a repeated command ending in `confirm` and have no
+ambiguous single-key binding.
+
 Static data: `:sde status`, `:sde check`, `:sde install`, `:sde update`,
 `:sde cancel`, `:item <name>`, `:ship <name>`, `:skill <name>`, and
 `:agent <name>`. SDE operations are explicit and asynchronous.

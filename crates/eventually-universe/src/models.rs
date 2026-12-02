@@ -70,6 +70,12 @@ pub struct SolarSystem {
     pub security_status: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StargateConnection {
+    pub from_system_id: i64,
+    pub to_system_id: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BlueprintMaterial {
     pub blueprint_type_id: i64,

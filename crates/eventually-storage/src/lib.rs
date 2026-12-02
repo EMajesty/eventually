@@ -69,8 +69,77 @@ pub struct StoredMiningSession {
     pub started_at: i64,
     pub stopped_at: Option<i64>,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityObservation {
+    pub system_id: i64,
+    pub source_timestamp: i64,
+    pub fetched_at: i64,
+    pub ship_kills: Option<i64>,
+    pub pod_kills: Option<i64>,
+    pub npc_kills: Option<i64>,
+    pub jumps: Option<i64>,
+}
 
 impl Storage {
+    pub async fn record_activity(&self, row: &ActivityObservation) -> Result<bool, StorageError> {
+        let changed=sqlx::query("INSERT OR IGNORE INTO system_activity_observations(system_id,source_timestamp,fetched_at,ship_kills,pod_kills,npc_kills,jumps) VALUES(?,?,?,?,?,?,?)")
+            .bind(row.system_id).bind(row.source_timestamp).bind(row.fetched_at).bind(row.ship_kills).bind(row.pod_kills).bind(row.npc_kills).bind(row.jumps).execute(&self.pool).await?.rows_affected();
+        Ok(changed != 0)
+    }
+    pub async fn activity_history(
+        &self,
+        system_id: i64,
+        since: i64,
+    ) -> Result<Vec<ActivityObservation>, StorageError> {
+        Ok(sqlx::query("SELECT system_id,source_timestamp,fetched_at,ship_kills,pod_kills,npc_kills,jumps FROM system_activity_observations WHERE system_id=? AND source_timestamp>=? ORDER BY source_timestamp")
+            .bind(system_id).bind(since).fetch_all(&self.pool).await?.into_iter().map(|r|ActivityObservation{system_id:r.get(0),source_timestamp:r.get(1),fetched_at:r.get(2),ship_kills:r.get(3),pod_kills:r.get(4),npc_kills:r.get(5),jumps:r.get(6)}).collect())
+    }
+    pub async fn prune_activity(&self, before: i64) -> Result<u64, StorageError> {
+        Ok(
+            sqlx::query("DELETE FROM system_activity_observations WHERE source_timestamp<?")
+                .bind(before)
+                .execute(&self.pool)
+                .await?
+                .rows_affected(),
+        )
+    }
+    pub async fn latest_activity(
+        &self,
+        since: i64,
+    ) -> Result<Vec<ActivityObservation>, StorageError> {
+        Ok(sqlx::query("SELECT o.system_id,o.source_timestamp,o.fetched_at,o.ship_kills,o.pod_kills,o.npc_kills,o.jumps FROM system_activity_observations o JOIN (SELECT system_id,MAX(source_timestamp) ts FROM system_activity_observations WHERE source_timestamp>=? GROUP BY system_id) latest ON latest.system_id=o.system_id AND latest.ts=o.source_timestamp ORDER BY o.system_id")
+            .bind(since).fetch_all(&self.pool).await?.into_iter().map(|r|ActivityObservation{system_id:r.get(0),source_timestamp:r.get(1),fetched_at:r.get(2),ship_kills:r.get(3),pod_kills:r.get(4),npc_kills:r.get(5),jumps:r.get(6)}).collect())
+    }
+    pub async fn add_navigation_bookmark(&self, id: i64, name: &str) -> Result<(), StorageError> {
+        sqlx::query("INSERT INTO navigation_bookmarks(system_id,name,added_at) VALUES(?,?,?) ON CONFLICT(system_id) DO UPDATE SET name=excluded.name").bind(id).bind(name).bind(unix_now()).execute(&self.pool).await?;
+        Ok(())
+    }
+    pub async fn remove_navigation_bookmark(&self, id: i64) -> Result<(), StorageError> {
+        sqlx::query("DELETE FROM navigation_bookmarks WHERE system_id=?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+    pub async fn navigation_bookmarks(&self) -> Result<Vec<(i64, String)>, StorageError> {
+        Ok(sqlx::query_as(
+            "SELECT system_id,name FROM navigation_bookmarks ORDER BY name COLLATE NOCASE",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+    pub async fn record_waypoint_request(
+        &self,
+        character_id: i64,
+        destination_id: i64,
+        name: &str,
+        mode: &str,
+        status: &str,
+        diagnostic: Option<&str>,
+    ) -> Result<(), StorageError> {
+        sqlx::query("INSERT INTO waypoint_requests(character_id,destination_id,destination_name,mode,status,requested_at,diagnostic) VALUES(?,?,?,?,?,?,?)").bind(character_id).bind(destination_id).bind(name).bind(mode).bind(status).bind(unix_now()).bind(diagnostic).execute(&self.pool).await?;
+        Ok(())
+    }
     pub async fn add_trade_watch(&self, type_id: i64, name: &str) -> Result<(), StorageError> {
         sqlx::query("INSERT INTO trade_watchlist(type_id,name,added_at) VALUES(?,?,?) ON CONFLICT(type_id) DO UPDATE SET name=excluded.name")
             .bind(type_id).bind(name).bind(unix_now()).execute(&self.pool).await?;
@@ -362,5 +431,32 @@ mod tests {
         );
         db.remove_trade_watch(34).await.unwrap();
         assert!(db.trade_watchlist().await.unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn activity_is_deduplicated_and_retained() {
+        let db = Storage::memory().await.unwrap();
+        let row = ActivityObservation {
+            system_id: 1,
+            source_timestamp: 100,
+            fetched_at: 101,
+            ship_kills: Some(2),
+            pod_kills: Some(1),
+            npc_kills: Some(3),
+            jumps: Some(10),
+        };
+        assert!(db.record_activity(&row).await.unwrap());
+        assert!(!db.record_activity(&row).await.unwrap());
+        assert_eq!(db.activity_history(1, 0).await.unwrap(), vec![row]);
+        assert_eq!(db.prune_activity(101).await.unwrap(), 1);
+    }
+    #[tokio::test]
+    async fn navigation_bookmarks_persist() {
+        let db = Storage::memory().await.unwrap();
+        db.add_navigation_bookmark(30000142, "Jita").await.unwrap();
+        db.add_navigation_bookmark(30000142, "Jita").await.unwrap();
+        assert_eq!(
+            db.navigation_bookmarks().await.unwrap(),
+            vec![(30000142, "Jita".into())]
+        );
     }
 }
