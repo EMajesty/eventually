@@ -73,12 +73,26 @@ fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         Page::StaticData => static_data(frame, area, app),
         Page::History => history(frame, area, app, class),
         Page::Operations => operations(frame, area, app, class),
+        Page::Industry => industry(frame, area, app, class),
         Page::Fittings => fittings(frame, area, app, class),
         Page::Help => frame.render_widget(Paragraph::new(
             "NORMAL  j/k move · gg/G ends · Ctrl+d/u half page\n        h/l or Tab panels · / search · : command\n        Space leader · ? help · Esc normal\n\nCOMMAND :ask <prompt> · :research <prompt> · :ai cancel\n        :dashboard · :market · :mining · :intel · :route\n        :fit · :skills · :wallet · :missions · :q"
         ).wrap(Wrap { trim: false }).scroll((app.state.scroll, 0)), area),
         Page::Doctor=>frame.render_widget(Paragraph::new(format!("READINESS\n\n{}\n\nRun :doctor [auth|esi|sde|ai] to narrow checks.\nHeadless: eventually doctor",app.state.status)).block(panel_block("Doctor",true,app)).wrap(Wrap{trim:false}),area),
     }
+}
+
+fn industry(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let rows = match class {
+        LayoutClass::Compact => {
+            Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).split(area)
+        }
+        _ => {
+            Layout::horizontal([Constraint::Percentage(38), Constraint::Percentage(62)]).split(area)
+        }
+    };
+    frame.render_widget(Paragraph::new("Blueprint library\n\nSearch installed SDE recipes\nOwned BPO/BPC data requires explicit industry scopes\n\nSpace y · :industry blueprint <name>").block(panel_block("Blueprints",app.state.panel==0,app)).wrap(Wrap{trim:false}),rows[0]);
+    frame.render_widget(Paragraph::new(format!("Manufacturing plan\n\n{}\n\nMaterial opportunity cost is retained. Installation, facility, market, and hauling assumptions remain explicit. Research, invention, and reactions are unsupported.",app.state.status)).block(panel_block("Plan · ordinary manufacturing",app.state.panel!=0,app)).wrap(Wrap{trim:false}),rows[1]);
 }
 
 fn fittings(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
@@ -1420,6 +1434,28 @@ mod tests {
                 .collect::<String>();
             assert!(content.contains("Constraints"));
             assert!(content.contains("Unknown income is not zero"));
+        }
+    }
+    #[test]
+    fn industry_workspace_is_adaptive_and_honest() {
+        for width in [40, 80, 120] {
+            let backend = TestBackend::new(width, 60);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let app = App::new(
+                AppState::new(Page::Industry, true),
+                InputEngine::default(),
+                Arc::new(MockBackend),
+            );
+            terminal.draw(|frame| render(frame, &app)).unwrap();
+            let content = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>();
+            assert!(content.contains("Blueprint"));
+            assert!(content.contains("ordinary manufacturing"));
         }
     }
 

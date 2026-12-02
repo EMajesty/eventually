@@ -12,6 +12,7 @@ eventually-history = { path = "../eventually-history" }
 eventually-navigation = { path = "../eventually-navigation" }
 eventually-planner = { path = "../eventually-planner" }
 eventually-mining = { path = "../eventually-mining" }
+eventually-industry = { path = "../eventually-industry" }
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true

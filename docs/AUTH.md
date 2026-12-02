@@ -1,5 +1,10 @@
 # EVE SSO and character authorization
 
+M013 optional industry access uses read-only
+`esi-characters.read_blueprints.v1` and
+`esi-industry.read_character_jobs.v1`. Enable and reauthorize explicitly;
+existing functionality works without them. No industry write scope is used.
+
 ## Registering EVENTUALLY
 
 Create your own application in the [EVE Developers portal](https://developers.eveonline.com/applications). Do not use another application's identity. Choose the native/desktop application type that permits Authorization Code with PKCE and register this redirect URI exactly:

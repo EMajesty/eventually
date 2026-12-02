@@ -888,6 +888,7 @@ dependencies = [
  "eventually-esi",
  "eventually-fitting",
  "eventually-history",
+ "eventually-industry",
  "eventually-market",
  "eventually-mcp",
  "eventually-mining",
@@ -954,6 +955,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "eventually-industry"
+version = "0.1.0"
+dependencies = [
+ "rust_decimal",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "eventually-market"
 version = "0.1.0"
 dependencies = [
@@ -969,6 +979,7 @@ version = "0.1.0"
 dependencies = [
  "eventually-fitting",
  "eventually-history",
+ "eventually-industry",
  "eventually-mining",
  "eventually-navigation",
  "eventually-planner",

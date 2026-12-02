@@ -689,6 +689,10 @@ impl App {
                 Command::Session(args)=>self.history_session(args),
                 Command::Stats(args)=>{self.state.navigate(Page::History);self.state.status=format!("Career statistics: {} · no missing intervals interpolated",args.join(" "));},
                 Command::Plan(args)=>self.operations_plan(args),
+                Command::Industry(args)=>{
+                    self.state.navigate(Page::Industry);
+                    self.state.status=if args.is_empty(){"Industry workspace · ordinary manufacturing · select a blueprint".into()}else{format!("Industry {} · calculations require installed SDE and explicit assumptions",args.join(" "))};
+                },
                 Command::Refresh(scope) => match scope.as_deref() {
                     None => self.refresh_page(true),
                     Some("status") => self.refresh_status(true),
@@ -2985,6 +2989,7 @@ impl App {
             | Page::Characters
             | Page::History
             | Page::Operations => self.refresh_character(force),
+            Page::Industry => self.refresh_character(force),
             _ => self.state.status = "refresh unavailable on this page".into(),
         }
     }

@@ -1,5 +1,18 @@
 # Implementation status audit
 
+## M013 industry
+
+| Area | Status | Evidence / limitation |
+|---|---|---|
+| Blueprint recipes | Implemented | Offline SDE search, reverse lookup, stable IDs, batches, materials and time. |
+| Manufacturing math | Implemented | Whole-job rounding, ME/TE bounds, explicit modifiers, reference tests. |
+| Finance/inventory | Implemented | Explicit fee terms, opportunity costs, reservation without reuse. |
+| Dependencies/scheduling | Experimental | Bounded cycle-safe expansion, make/buy and earliest-finish heuristic; not globally optimal. |
+| Private blueprints/jobs | Partial | Typed scoped ESI paths and private schema exist; full TUI synchronization is incomplete. |
+| Industry workspace | Partial | Adaptive bordered inspection/command surface; full editor and charts are incomplete. |
+| MCP | Implemented | Six executable read-only tools; no mutations. |
+| Advanced activities | Planned | Research, copying, invention and reactions are intentionally unsupported. |
+
 ## M008 mission assistance and progression
 
 | Area | Status | Evidence / limitation |

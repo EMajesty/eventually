@@ -13,6 +13,10 @@ execution time, call count, search count, and serialized result size.
 ## Registry and results
 
 The implemented public tools are `capabilities`, `data_status`,
+`blueprint_search`, `blueprint_inspect`, and the local analytical tools
+`manufacturing_requirements`, `manufacturing_cost`, `manufacturing_profit`,
+`manufacturing_schedule`. Industry tools are ordinary-manufacturing only and
+never mutate EVE or local plans. Other implemented public tools are
 `search_universe`, `inspect_item`, `inspect_ship`, `inspect_skill`,
 `inspect_system`, `inspect_agent`, and `skill_requirements`. The implemented
 private subsets are `mission_summary`, `mission_objectives`, and

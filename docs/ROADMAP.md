@@ -1,5 +1,8 @@
 # Roadmap
 
+M013 adds bounded ordinary manufacturing. Advanced industry activities,
+exhaustive optimization, and full private-sync editing remain future work.
+
 M012 is the current milestone: fitting profiles and EFT interchange,
 structural validation, bounded native simulation, and read-only fitting tools.
 Full Dogma simulation and a richer interactive editor remain future work.

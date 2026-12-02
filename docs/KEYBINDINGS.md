@@ -1,5 +1,8 @@
 # Keybindings
 
+Industry: `Space y` or `:industry`; headless blueprint inspection uses
+`eventually industry blueprint <name> --runs N`.
+
 Mission/progression commands: `:mission new`, `:mission import <file>`, `:mission add <name>`, `:mission objective add <text>`, `:mission objective done <n>`, `:mission complete`, `:mission archive`, `:mission research <name>`, `:agent <name>`, `:career [category]`, `:skill plan <target>`, `:skill requirements <target>`, `:goal add <title>`, `:goal complete`, and `:goal remove confirm`. Use `Space q` for Missions and `Space s` for Skills. Multiline bracketed paste is accepted while the mission editor is active.
 
 ## Normal mode

@@ -24,6 +24,7 @@ pub enum ActivityCategory {
     Mission,
     Exploration,
     Progression,
+    Industry,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

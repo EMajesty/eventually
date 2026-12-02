@@ -1,5 +1,13 @@
 # Architecture
 
+## M013 industry boundary
+
+`eventually-industry` is a pure ordinary-manufacturing domain crate. It accepts
+verified SDE recipes and explicit facility/financial inputs and performs no
+HTTP, SQLite, TUI, or AI work. Universe owns recipes, ESI owns blueprint/job
+transport, storage owns private persistence, and MCP is a bounded read-only
+adapter.
+
 ## M012 fitting boundary
 
 `eventually-fitting` owns stable-ID profiles, exact EFT interchange, structural

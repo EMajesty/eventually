@@ -69,6 +69,10 @@ inspection, automated game input, credential capture, or secret logging.
   structural validation, simulation contracts, bounded native calculations,
   and valuation. Unsupported Dogma effects stay explicit; never infer an
   active fit from a saved EVE fitting.
+- eventually-industry: pure ordinary-manufacturing requirements, explicit fee
+  terms, inventory reservation, bounded dependency expansion, make/buy choices,
+  and dependency-aware scheduling. Owned inputs retain opportunity cost; never
+  infer facility access or treat completed jobs as delivered.
 - Route security rules are hard constraints. Relative risk is transparent and
   comparative, never a calibrated safety probability.
 - ESI writes require explicit user intent and confirmation. AI must never

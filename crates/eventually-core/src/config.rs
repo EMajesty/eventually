@@ -88,6 +88,31 @@ pub struct PlanningSettings {
     pub timeout_seconds: u64,
     pub historical_minimum_samples: usize,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IndustrySettings {
+    /// Opt in to requesting private blueprint and character-job scopes.
+    pub private_esi_enabled: bool,
+    pub manufacturing_slots: u16,
+    pub dependency_limit: usize,
+    pub maximum_scan_items: usize,
+    pub facility_material_multiplier: f64,
+    pub facility_time_multiplier: f64,
+    pub facility_tax_percent: f64,
+}
+impl Default for IndustrySettings {
+    fn default() -> Self {
+        Self {
+            private_esi_enabled: false,
+            manufacturing_slots: 1,
+            dependency_limit: 500,
+            maximum_scan_items: 100,
+            facility_material_multiplier: 1.0,
+            facility_time_multiplier: 1.0,
+            facility_tax_percent: 0.0,
+        }
+    }
+}
 impl Default for PlanningSettings {
     fn default() -> Self {
         Self {
@@ -351,6 +376,7 @@ pub struct Config {
     pub mcp: McpSettings,
     pub history: HistorySettings,
     pub planning: PlanningSettings,
+    pub industry: IndustrySettings,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -369,6 +395,7 @@ impl Default for Config {
             mcp: McpSettings::default(),
             history: HistorySettings::default(),
             planning: PlanningSettings::default(),
+            industry: IndustrySettings::default(),
         }
     }
 }
@@ -516,6 +543,17 @@ impl Config {
         {
             return Err(ConfigError::Validation(
                 "navigation limits, strategy, or risk weights are invalid".into(),
+            ));
+        }
+        if self.industry.manufacturing_slots == 0
+            || self.industry.dependency_limit == 0
+            || self.industry.maximum_scan_items == 0
+            || self.industry.facility_material_multiplier <= 0.0
+            || self.industry.facility_time_multiplier <= 0.0
+            || !(0.0..=100.0).contains(&self.industry.facility_tax_percent)
+        {
+            return Err(ConfigError::Validation(
+                "industry slots, limits, multipliers, or tax are invalid".into(),
             ));
         }
         Ok(())

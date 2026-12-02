@@ -68,6 +68,7 @@ pub enum Command {
     Stats(Vec<String>),
     Plan(Vec<String>),
     Fit(Vec<String>),
+    Industry(Vec<String>),
     Quit,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +196,13 @@ impl CommandRegistry {
                 }
             }
             "mining" => Command::Navigate(Page::Mining),
+            "industry" => {
+                if args.len() > 1 {
+                    Command::Industry(args[1..].to_vec())
+                } else {
+                    Command::Navigate(Page::Industry)
+                }
+            }
             "intel" => {
                 if args.len() > 1 {
                     Command::Intel(Some(rest()))
@@ -547,6 +555,22 @@ impl CommandRegistry {
             "trade watch add",
             "trade watch remove",
             "trade refresh",
+            "industry",
+            "industry blueprints",
+            "industry jobs",
+            "industry blueprint",
+            "industry plan",
+            "industry materials",
+            "industry costs",
+            "industry compare",
+            "industry make-buy",
+            "industry scan",
+            "industry shopping",
+            "industry schedule",
+            "industry save",
+            "industry load",
+            "industry sync",
+            "industry cancel",
             "doctor",
             "doctor auth",
             "doctor esi",
@@ -973,6 +997,25 @@ mod tests {
         assert_eq!(
             r.parse(":fit").unwrap().command,
             Command::Navigate(Page::Fittings)
+        );
+    }
+    #[test]
+    fn industry_commands_preserve_runs_and_names() {
+        let mut r = CommandRegistry::default();
+        assert_eq!(
+            r.parse(":industry plan \"Rifter Blueprint\" --runs 10")
+                .unwrap()
+                .command,
+            Command::Industry(vec![
+                "plan".into(),
+                "Rifter Blueprint".into(),
+                "--runs".into(),
+                "10".into()
+            ])
+        );
+        assert_eq!(
+            r.parse(":industry").unwrap().command,
+            Command::Navigate(Page::Industry)
         );
     }
 }

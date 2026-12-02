@@ -146,6 +146,8 @@ impl ToolServer {
                 "inspect_system",
                 "inspect_agent",
                 "skill_requirements",
+                "blueprint_search",
+                "blueprint_inspect",
             ])
         }
         if self
@@ -180,6 +182,10 @@ impl ToolServer {
                 "operation_plan",
                 "operation_compare",
                 "operation_explain",
+                "manufacturing_requirements",
+                "manufacturing_cost",
+                "manufacturing_profit",
+                "manufacturing_schedule",
             ])
         }
         if self
@@ -318,6 +324,16 @@ impl ToolServer {
             self.require(Capability::LocalAnalytics)?;
             return self.operations(name, args);
         }
+        if matches!(
+            name,
+            "manufacturing_requirements"
+                | "manufacturing_cost"
+                | "manufacturing_profit"
+                | "manufacturing_schedule"
+        ) {
+            self.require(Capability::LocalAnalytics)?;
+            return self.industry(name, args);
+        }
         self.require(Capability::PublicUniverse)?;
         let db = self.universe.as_ref().ok_or_else(|| {
             McpError::Unavailable("SDE not installed; run eventually sde install".into())
@@ -390,8 +406,120 @@ impl ToolServer {
                     "official SDE",
                 ))
             }
+            "blueprint_search" => {
+                let q = string_arg(&args, "query")?;
+                let limit = args
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(10)
+                    .min(self.config.limits.max_search_results as u64)
+                    as u32;
+                Ok(env(
+                    json!(
+                        db.search_blueprints(q, limit)
+                            .await
+                            .map_err(universe_error)?
+                    ),
+                    "official SDE",
+                ))
+            }
+            "blueprint_inspect" => {
+                let id = id_arg(&args)?;
+                let rows = db.blueprint_materials(id).await.map_err(universe_error)?;
+                if rows.is_empty() {
+                    return Err(McpError::Invalid(format!("blueprint {id} not found")));
+                }
+                let mut e = env(json!(rows), "official SDE");
+                e.unsupported.extend([
+                    "research, invention, reactions".into(),
+                    "facility-specific modifiers without explicit inputs".into(),
+                ]);
+                Ok(e)
+            }
             _ => Err(McpError::Unknown(name.into())),
         }
+    }
+    fn industry(&self, name: &str, args: Value) -> Result<Envelope, McpError> {
+        use eventually_industry::{Modifiers, ProposedJob, Recipe};
+        let recipe: Recipe = serde_json::from_value(
+            args.get("recipe")
+                .cloned()
+                .ok_or_else(|| McpError::Invalid("recipe is required".into()))?,
+        )
+        .map_err(|e| McpError::Invalid(e.to_string()))?;
+        let runs = args
+            .get("runs")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .clamp(1, 100_000) as u32;
+        let mut e = match name {
+            "manufacturing_requirements" => env(
+                json!(
+                    eventually_industry::requirements(&recipe, runs, Modifiers::default())
+                        .map_err(|e| McpError::Invalid(e.to_string()))?
+                ),
+                "deterministic ordinary-manufacturing service",
+            ),
+            "manufacturing_cost" => {
+                let eiv = decimal_arg(&args, "estimated_item_value")?;
+                let index = decimal_arg(&args, "system_cost_index")?;
+                env(
+                    json!(
+                        eventually_industry::installation_cost(
+                            eiv,
+                            index,
+                            Decimal::ZERO,
+                            Decimal::ZERO
+                        )
+                        .map_err(|e| McpError::Invalid(e.to_string()))?
+                    ),
+                    "deterministic installation-cost service",
+                )
+            }
+            "manufacturing_profit" => {
+                let get = |k| decimal_arg(&args, k);
+                env(
+                    json!(
+                        eventually_industry::profitability(
+                            get("material_opportunity_cost")?,
+                            get("acquisition_cost")?,
+                            get("installation_cost")?,
+                            get("gross_proceeds")?,
+                            get("sales_costs")?,
+                            args.get("duration_seconds")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0)
+                        )
+                        .map_err(|e| McpError::Invalid(e.to_string()))?
+                    ),
+                    "deterministic industry finance service",
+                )
+            }
+            "manufacturing_schedule" => {
+                let jobs: Vec<ProposedJob> =
+                    serde_json::from_value(args.get("jobs").cloned().unwrap_or_else(|| json!([])))
+                        .map_err(|x| McpError::Invalid(x.to_string()))?;
+                env(
+                    json!(
+                        eventually_industry::schedule(
+                            &jobs,
+                            args.get("slots")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(1)
+                                .clamp(1, 64) as u16,
+                            args.get("deadline_seconds").and_then(Value::as_u64)
+                        )
+                        .map_err(|x| McpError::Invalid(x.to_string()))?
+                    ),
+                    "deterministic bounded earliest-finish scheduler",
+                )
+            }
+            _ => return Err(McpError::Unknown(name.into())),
+        };
+        e.assumptions.push("ordinary manufacturing; modifiers default to neutral unless represented by the request".into());
+        e.unsupported
+            .push("job installation/delivery and market mutations".into());
+        Ok(e)
     }
     fn require(&self, c: Capability) -> Result<(), McpError> {
         self.config
@@ -812,6 +940,22 @@ fn id_arg(v: &Value) -> Result<i64, McpError> {
         .filter(|x| *x > 0)
         .ok_or_else(|| McpError::Invalid("id must be a positive integer".into()))
 }
+fn decimal_arg(v: &Value, key: &str) -> Result<Decimal, McpError> {
+    let value = v
+        .get(key)
+        .ok_or_else(|| McpError::Invalid(format!("{key} is required")))?;
+    if let Some(n) = value.as_f64() {
+        Decimal::from_f64_retain(n)
+            .ok_or_else(|| McpError::Invalid(format!("{key} is not a finite decimal")))
+    } else if let Some(s) = value.as_str() {
+        s.parse()
+            .map_err(|_| McpError::Invalid(format!("{key} is not a decimal")))
+    } else {
+        Err(McpError::Invalid(format!(
+            "{key} must be a number or decimal string"
+        )))
+    }
+}
 fn universe_error(e: eventually_universe::Error) -> McpError {
     McpError::Unavailable(e.to_string())
 }
@@ -824,7 +968,8 @@ fn tool_schema(name: &str) -> Value {
             json!({"query":{"type":"string"},"limit":{"type":"integer","minimum":1}})
         }
         "inspect_item" | "inspect_ship" | "inspect_skill" | "inspect_system" | "inspect_agent"
-        | "skill_requirements" | "mission_summary" | "mission_objectives" | "fitting_inspect" => {
+        | "blueprint_inspect" | "skill_requirements" | "mission_summary" | "mission_objectives"
+        | "fitting_inspect" => {
             json!({"id":{"type":"integer","minimum":1}})
         }
         "route_calculate" => {
@@ -832,6 +977,21 @@ fn tool_schema(name: &str) -> Value {
         }
         "activity_candidates" | "operation_plan" | "operation_compare" | "operation_explain" => {
             json!({"request":{"type":"object"},"candidates":{"type":"array","items":{"type":"object"}}})
+        }
+        "blueprint_search" => {
+            json!({"query":{"type":"string"},"limit":{"type":"integer","minimum":1}})
+        }
+        "manufacturing_requirements" => {
+            json!({"recipe":{"type":"object"},"runs":{"type":"integer","minimum":1}})
+        }
+        "manufacturing_cost" => {
+            json!({"recipe":{"type":"object"},"estimated_item_value":{"type":["number","string"]},"system_cost_index":{"type":["number","string"]}})
+        }
+        "manufacturing_profit" => {
+            json!({"recipe":{"type":"object"},"material_opportunity_cost":{"type":["number","string"]},"acquisition_cost":{"type":["number","string"]},"installation_cost":{"type":["number","string"]},"gross_proceeds":{"type":["number","string"]},"sales_costs":{"type":["number","string"]},"duration_seconds":{"type":"integer"}})
+        }
+        "manufacturing_schedule" => {
+            json!({"recipe":{"type":"object"},"jobs":{"type":"array"},"slots":{"type":"integer","minimum":1},"deadline_seconds":{"type":"integer"}})
         }
         "nearby_systems" => {
             json!({"origin_id":{"type":"integer"},"jumps":{"type":"integer","minimum":1,"maximum":20}})

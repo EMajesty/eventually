@@ -870,6 +870,22 @@ impl UniverseDb {
                 .collect(),
         )
     }
+    /// Resolves every ordinary manufacturing recipe that produces `product_type_id`.
+    pub async fn blueprints_for_product(
+        &self,
+        product_type_id: i64,
+    ) -> Result<Vec<BlueprintMaterial>> {
+        Ok(sqlx::query("SELECT * FROM blueprints WHERE product_type_id=? ORDER BY blueprint_type_id,material_type_id")
+            .bind(product_type_id).fetch_all(&self.pool).await?.into_iter().map(|r| BlueprintMaterial {
+                blueprint_type_id:r.get(0), product_type_id:r.get(1), product_quantity:r.get(2),
+                material_type_id:r.get(3), material_quantity:r.get(4), time_seconds:r.get(5),
+            }).collect())
+    }
+    pub async fn search_blueprints(&self, query: &str, limit: u32) -> Result<Vec<SearchResult>> {
+        let pattern = format!("%{}%", query.replace('%', "\\%").replace('_', "\\_"));
+        Ok(sqlx::query("SELECT DISTINCT b.blueprint_type_id,t.name FROM blueprints b JOIN types t ON t.id=b.blueprint_type_id WHERE t.name LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY CASE WHEN lower(t.name)=lower(?) THEN 0 WHEN lower(t.name) LIKE lower(?) THEN 1 ELSE 2 END,t.name LIMIT ?")
+            .bind(&pattern).bind(query).bind(format!("{query}%")).bind(i64::from(limit.min(100))).fetch_all(&self.pool).await?.into_iter().map(|r|SearchResult{id:r.get(0),name:r.get(1),kind:EntityKind::Item,score:100}).collect())
+    }
     pub async fn reprocessing_outputs(&self, id: i64) -> Result<Vec<MaterialOutput>> {
         Ok(sqlx::query("SELECT m.source_type_id,m.material_type_id,m.quantity,t.portion_size FROM type_materials m JOIN types t ON t.id=m.source_type_id WHERE m.source_type_id=?").bind(id).fetch_all(&self.pool).await?.into_iter().map(|r|MaterialOutput{source_type_id:r.get(0),material_type_id:r.get(1),quantity:r.get(2),portion_size:r.get(3)}).collect())
     }

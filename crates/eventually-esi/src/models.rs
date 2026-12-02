@@ -288,3 +288,49 @@ pub struct WalletTransaction {
     pub is_buy: bool,
     pub location_id: i64,
 }
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct CharacterBlueprint {
+    pub item_id: i64,
+    pub location_flag: String,
+    pub location_id: i64,
+    pub material_efficiency: i32,
+    pub quantity: i32,
+    pub runs: i32,
+    pub time_efficiency: i32,
+    pub type_id: i64,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct IndustryJob {
+    pub job_id: i64,
+    pub activity_id: i32,
+    pub blueprint_id: i64,
+    pub blueprint_location_id: i64,
+    pub blueprint_type_id: i64,
+    pub duration: i64,
+    pub end_date: String,
+    pub facility_id: i64,
+    pub installer_id: i64,
+    pub output_location_id: i64,
+    pub runs: i32,
+    pub start_date: String,
+    pub station_id: i64,
+    pub status: String,
+    #[serde(default)]
+    pub cost: Option<f64>,
+    #[serde(default)]
+    pub product_type_id: Option<i64>,
+    #[serde(default)]
+    pub successful_runs: Option<i32>,
+    #[serde(default)]
+    pub completed_date: Option<String>,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct IndustryCostIndex {
+    pub activity: String,
+    pub cost_index: f64,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct IndustrySystem {
+    pub solar_system_id: i64,
+    pub cost_indices: Vec<IndustryCostIndex>,
+}

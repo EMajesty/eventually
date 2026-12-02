@@ -749,6 +749,50 @@ impl EsiClient {
         )
         .await
     }
+    /// Character blueprint inventory. Requires `esi-characters.read_blueprints.v1`.
+    pub async fn character_blueprints(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        page: u32,
+        force: bool,
+    ) -> Result<Cached<Vec<models::CharacterBlueprint>>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/blueprints?page={page}"),
+            force,
+        )
+        .await
+    }
+    /// Character jobs. Requires `esi-industry.read_character_jobs.v1`.
+    pub async fn character_industry_jobs(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        include_completed: bool,
+        force: bool,
+    ) -> Result<Cached<Vec<models::IndustryJob>>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/industry/jobs?include_completed={include_completed}"),
+            force,
+        )
+        .await
+    }
+    /// Public activity cost indices used as one explicit installation-cost input.
+    pub async fn industry_systems(
+        &self,
+        force: bool,
+    ) -> Result<Cached<Vec<models::IndustrySystem>>, EsiError> {
+        self.request(Method::GET, "/industry/systems", None::<&()>, force, false)
+            .await
+    }
     pub async fn wallet_journal(
         &self,
         id: i64,

@@ -1,4 +1,12 @@
 use super::*;
+
+#[test]
+fn industry_private_models_preserve_blueprint_sentinels_and_job_status() {
+    let b:models::CharacterBlueprint=serde_json::from_str(r#"{"item_id":1,"location_flag":"Hangar","location_id":2,"material_efficiency":10,"quantity":-2,"runs":7,"time_efficiency":20,"type_id":3}"#).unwrap();
+    assert_eq!((b.quantity, b.runs), (-2, 7));
+    let j:models::IndustryJob=serde_json::from_str(r#"{"job_id":1,"activity_id":1,"blueprint_id":2,"blueprint_location_id":3,"blueprint_type_id":4,"duration":60,"end_date":"2026-01-01T00:00:00Z","facility_id":5,"installer_id":6,"output_location_id":7,"runs":1,"start_date":"2025-01-01T00:00:00Z","station_id":8,"status":"active"}"#).unwrap();
+    assert_eq!(j.status, "active");
+}
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

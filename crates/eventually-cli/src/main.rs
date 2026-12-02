@@ -91,6 +91,11 @@ enum Command {
         #[arg(trailing_var_arg = true)]
         args: Vec<String>,
     },
+    /// Inspect blueprint recipes and ordinary manufacturing requirements.
+    Industry {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 #[derive(Debug, Subcommand)]
 enum McpCommand {
@@ -134,6 +139,7 @@ async fn main() -> Result<()> {
             Command::History { args } => headless_history(&config, args).await,
             Command::Plan { args } => headless_plan(&config, args).await,
             Command::Fit { args } => headless_fit(args).await,
+            Command::Industry { args } => headless_industry(args).await,
             command => headless_esi(&config, cli.demo, command).await,
         };
     }
@@ -157,7 +163,10 @@ async fn main() -> Result<()> {
             client_id,
             redirect_uri: url::Url::parse(&config.auth.redirect_uri)?,
             discovery_url: url::Url::parse(&config.auth.discovery_url)?,
-            scopes: auth_scopes(config.navigation.waypoint_enabled),
+            scopes: auth_scopes(
+                config.navigation.waypoint_enabled,
+                config.industry.private_esi_enabled,
+            ),
             timeout: std::time::Duration::from_secs(config.auth.timeout_seconds),
         })?;
         app = app.with_auth(
@@ -404,6 +413,69 @@ async fn headless_static(name: String, kind: Option<EntityKind>) -> Result<()> {
     }
     Ok(())
 }
+async fn headless_industry(args: Vec<String>) -> Result<()> {
+    let query = args
+        .iter()
+        .skip_while(|x| matches!(x.as_str(), "blueprint" | "plan" | "materials"))
+        .take_while(|x| x.as_str() != "--runs")
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    anyhow::ensure!(
+        !query.is_empty(),
+        "usage: eventually industry blueprint <name> [--runs N]"
+    );
+    let runs = args
+        .windows(2)
+        .find(|x| x[0] == "--runs")
+        .and_then(|x| x[1].parse::<u32>().ok())
+        .unwrap_or(1);
+    let db = UniverseDb::open(Config::universe_database_path()?).await?;
+    let found = db.search_blueprints(&query, 10).await?;
+    let first = found
+        .first()
+        .context("blueprint not found in installed SDE")?;
+    let rows = db.blueprint_materials(first.id).await?;
+    let seed = rows
+        .first()
+        .context("blueprint has no ordinary manufacturing recipe")?;
+    let recipe = eventually_industry::Recipe {
+        blueprint_type_id: seed.blueprint_type_id,
+        product_type_id: seed.product_type_id,
+        product_quantity: seed.product_quantity.try_into()?,
+        base_time_seconds: seed.time_seconds.try_into()?,
+        materials: rows
+            .iter()
+            .map(|x| {
+                Ok(eventually_industry::Material {
+                    type_id: x.material_type_id,
+                    quantity: x.material_quantity.try_into()?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?,
+    };
+    println!(
+        "{} · product {} x{} · {} runs",
+        first.name, recipe.product_type_id, recipe.product_quantity, runs
+    );
+    for m in
+        eventually_industry::requirements(&recipe, runs, eventually_industry::Modifiers::default())?
+    {
+        println!("{} x{}", m.type_id, m.required_quantity);
+    }
+    println!(
+        "base production time: {} seconds",
+        eventually_industry::production_time_seconds(
+            &recipe,
+            runs,
+            eventually_industry::Modifiers::default()
+        )?
+    );
+    eprintln!(
+        "Neutral ME/TE/facility modifiers; ordinary manufacturing only. Owned materials retain opportunity cost."
+    );
+    Ok(())
+}
 async fn headless_mine(config: &Config, args: Vec<String>) -> Result<()> {
     use eventually_core::{Command as CoreCommand, CommandRegistry};
     use eventually_mining::*;
@@ -476,7 +548,7 @@ async fn headless_mine(config: &Config, args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-fn auth_scopes(waypoint_enabled: bool) -> Vec<String> {
+fn auth_scopes(waypoint_enabled: bool, industry_enabled: bool) -> Vec<String> {
     let mut scopes = vec![
         "esi-location.read_location.v1",
         "esi-location.read_ship_type.v1",
@@ -493,6 +565,12 @@ fn auth_scopes(waypoint_enabled: bool) -> Vec<String> {
     .collect::<Vec<_>>();
     if waypoint_enabled {
         scopes.push("esi-ui.write_waypoint.v1".into());
+    }
+    if industry_enabled {
+        scopes.extend([
+            "esi-characters.read_blueprints.v1".into(),
+            "esi-industry.read_character_jobs.v1".into(),
+        ]);
     }
     scopes
 }
@@ -590,6 +668,7 @@ async fn headless_esi(config: &Config, demo: bool, command: Command) -> Result<(
         | Command::Agent { .. }
         | Command::History { .. }
         | Command::Fit { .. } => unreachable!(),
+        Command::Industry { .. } => unreachable!(),
         Command::Plan { .. } => unreachable!(),
         Command::Mine { .. } => unreachable!(),
         Command::Trade { .. } => unreachable!(),
@@ -815,6 +894,7 @@ fn apply_bindings(input: &mut InputEngine, config: &Config) -> Result<()> {
             "characters" | "character" => Action::Navigate(Page::Characters),
             "history" | "log" => Action::Navigate(Page::History),
             "operations" | "plan" => Action::Navigate(Page::Operations),
+            "industry" => Action::Navigate(Page::Industry),
             "help" => Action::Help,
             "quit" => Action::Quit,
             other => anyhow::bail!("unknown keybinding action '{other}'"),

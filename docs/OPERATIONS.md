@@ -1,5 +1,10 @@
 # Operations planning
 
+M013 industry candidates distinguish active preparation from passive slot time
+and eventual proceeds. Provider composition remains experimental: callers must
+supply deterministic manufacturing results and must not count the whole job as
+active playtime or assume an uncertain future sale funds a later step.
+
 EVENTUALLY compares deterministic activity candidates against an explicit time,
 capital, cargo, mining-hold, route, security and activity-category request.
 Character observations may provide defaults, but every consequential override
