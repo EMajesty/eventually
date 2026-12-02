@@ -107,6 +107,8 @@ impl InputEngine {
         }
         if self.pending.len() == 2 && self.pending[0] == plain(self.leader) {
             let a = match self.pending[1].code {
+                KeyCode::Char(c) if c == self.leader => Action::ContextMenu,
+                KeyCode::Char('/') => Action::GlobalFinder,
                 KeyCode::Char('d') => Action::Navigate(Page::Dashboard),
                 KeyCode::Char('m') => Action::Navigate(Page::Market),
                 KeyCode::Char('n') => Action::Navigate(Page::Mining),
@@ -225,6 +227,12 @@ impl InputEngine {
         self.buffer.clear();
         self.cursor = 0;
         InputEvent::ModeChanged(m)
+    }
+    pub fn begin_search(&mut self) {
+        self.mode = Mode::Search;
+        self.buffer.clear();
+        self.cursor = 0;
+        self.pending.clear();
     }
     fn handle_edit(&mut self, key: Key) -> InputEvent {
         match key.code {
@@ -347,6 +355,14 @@ mod tests {
             e.handle(k('a')),
             InputEvent::Action(Action::Navigate(Page::Advisor))
         )
+    }
+    #[test]
+    fn contextual_and_finder_bindings_are_distinct() {
+        let mut e = InputEngine::default();
+        e.handle(k(' '));
+        assert_eq!(e.handle(k(' ')), InputEvent::Action(Action::ContextMenu));
+        e.handle(k(' '));
+        assert_eq!(e.handle(k('/')), InputEvent::Action(Action::GlobalFinder));
     }
     #[test]
     fn gg() {

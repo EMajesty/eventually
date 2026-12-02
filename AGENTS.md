@@ -58,6 +58,11 @@ inspection, automated game input, credential capture, or secret logging.
   comparative, never a calibrated safety probability.
 - ESI writes require explicit user intent and confirmation. AI must never
   trigger waypoint effects, and ambiguous write failures must not be retried.
+- Use stable `EntityRef` identifiers for cross-view navigation. Preserve the
+  distinction between observed character location and manual planning origin.
+- Documentation uses implemented/partial/experimental/unverified/planned as
+  defined in `docs/IMPLEMENTATION_STATUS.md`; a command or type alone is not
+  evidence that a workflow is implemented.
 
 ## Delivery workflow
 

@@ -4,7 +4,7 @@
 
 EVENTUALLY builds an undirected local graph from official SDE solar-system and stargate records. Nodes retain IDs, names, constellation/region membership, raw security status and NPC-station counts. Invalid edges are rejected. Wormholes, filaments, jump bridges, cynos and temporary connections are not represented.
 
-The engine works offline. Constraint failures are reported rather than silently replaced by an unconstrained route. Security classes use raw values: high security is `>= 0.5`, low security is `> 0.0` and `< 0.5`, and null security is `<= 0.0`. Rounded in-game display can differ near a boundary.
+The engine works offline. Constraint failures are reported rather than silently replaced by an unconstrained route. Security classes use the official gameplay boundary over raw SDE values: high security is `>= 0.45` (displayed as 0.5 after rounding), low security is `> 0.0` and `< 0.45`, and null security is `<= 0.0`.
 
 ## Algorithms
 
@@ -21,7 +21,7 @@ Disconnected destinations and impossible constraints are errors. No route is des
 The default per-system relative penalty is:
 
 ```text
-2.0 × max(0, 0.5 - security)
+2.0 × max(0, 0.45 - security)
 + 0.35 × ln(1 + reported ship kills)
 + 0.80 × ln(1 + reported pod kills)
 + 0.20 × 50 / max(reported jumps, 50)

@@ -35,6 +35,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Check configuration and optional feature readiness without exposing secrets.
+    Doctor { scope: Option<String> },
     /// Ask for a concise answer.
     Ask { prompt: String },
     /// Research a topic and request source references.
@@ -90,6 +92,7 @@ async fn main() -> Result<()> {
     let backend = make_backend(&config, cli.demo);
     if let Some(command) = cli.command {
         return match command {
+            Command::Doctor { scope } => doctor(&config, scope.as_deref()).await,
             Command::Ask { prompt } => headless(backend, prompt, PromptPolicy::Ask).await,
             Command::Research { prompt } => headless(backend, prompt, PromptPolicy::Research).await,
             Command::Sde { action } => headless_sde(&config, action).await,
@@ -176,6 +179,73 @@ async fn main() -> Result<()> {
         app.initial_refresh();
     }
     eventually_tui::run(app).await.context("terminal UI")
+}
+
+async fn doctor(config: &Config, scope: Option<&str>) -> Result<()> {
+    let selected = |name: &str| scope.is_none() || scope == Some(name);
+    println!("EVENTUALLY readiness (secrets redacted)");
+    if selected("ai") {
+        let result = tokio::process::Command::new(&config.ai.codex_executable)
+            .arg("--version")
+            .output()
+            .await;
+        match result {
+            Ok(x) if x.status.success() => println!("[ready] AI: Codex executable available"),
+            Ok(x) => println!("[blocked] AI: executable returned {}", x.status),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => println!(
+                "[blocked] AI: '{}' not found on PATH",
+                config.ai.codex_executable.display()
+            ),
+            Err(e) => println!("[blocked] AI: executable check failed: {e}"),
+        }
+    }
+    if selected("esi") {
+        match make_esi(config).await {
+            Ok(client) => match client.status(false).await {
+                Ok(x) => println!(
+                    "[ready] ESI: Tranquility reachable or cached ({:?})",
+                    x.source
+                ),
+                Err(e) => {
+                    println!("[degraded] ESI: {e}; cached/static workflows may remain usable")
+                }
+            },
+            Err(e) => println!("[blocked] ESI configuration/storage: {e}"),
+        }
+    }
+    if selected("auth") {
+        if config.auth.client_id.as_deref().is_none_or(str::is_empty) {
+            println!(
+                "[optional] Auth: set auth.client_id and register {}",
+                config.auth.redirect_uri
+            )
+        } else {
+            println!("[configured] Auth: client ID present; use :login to authorize a character")
+        };
+        println!(
+            "[{}] Waypoint: {}",
+            if config.navigation.waypoint_enabled {
+                "optional"
+            } else {
+                "disabled"
+            },
+            if config.navigation.waypoint_enabled {
+                "reauthorize for esi-ui.write_waypoint.v1"
+            } else {
+                "enable navigation.waypoint_enabled only if wanted"
+            }
+        )
+    }
+    if selected("sde") {
+        match UniverseDb::open(Config::universe_database_path()?).await {
+            Ok(db) => match db.info().await {
+                Ok(i) => println!("[ready] SDE: {} build {}", i.release, i.build_number),
+                Err(e) => println!("[blocked] SDE database health: {e}"),
+            },
+            Err(_) => println!("[optional] SDE: not installed; run eventually sde install"),
+        }
+    }
+    Ok(())
 }
 async fn headless_trade(config: &Config, args: Vec<String>) -> Result<()> {
     use eventually_core::command::{Command as CoreCommand, CommandRegistry, TradingCommand};
@@ -475,6 +545,7 @@ async fn headless_esi(config: &Config, demo: bool, command: Command) -> Result<(
         | Command::Agent { .. } => unreachable!(),
         Command::Mine { .. } => unreachable!(),
         Command::Trade { .. } => unreachable!(),
+        Command::Doctor { .. } => unreachable!(),
     }
     Ok(())
 }

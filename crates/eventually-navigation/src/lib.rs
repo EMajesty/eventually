@@ -29,7 +29,7 @@ pub enum SecurityClass {
 impl SecurityClass {
     #[must_use]
     pub fn classify(raw: f64) -> Self {
-        if raw >= 0.5 {
+        if raw >= 0.45 {
             Self::High
         } else if raw > 0.0 {
             Self::Low
@@ -497,7 +497,7 @@ pub fn risk(system: &System, observation: Option<&Observation>, w: RiskWeights) 
     }
 }
 fn security_penalty(security: f64) -> f64 {
-    (0.5 - security).max(0.)
+    (0.45 - security).max(0.)
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SecurityDistribution {
@@ -603,6 +603,16 @@ mod tests {
                 .systems,
             vec![1, 2, 4]
         );
+    }
+    #[test]
+    fn security_class_uses_gameplay_rounding_boundary() {
+        assert_eq!(SecurityClass::classify(0.449_999), SecurityClass::Low);
+        assert_eq!(SecurityClass::classify(0.45), SecurityClass::High);
+        assert_eq!(
+            SecurityClass::classify(f64::from_bits(1)),
+            SecurityClass::Low
+        );
+        assert_eq!(SecurityClass::classify(0.0), SecurityClass::Null);
     }
     #[test]
     fn avoidance_and_jump_limit_are_hard() {

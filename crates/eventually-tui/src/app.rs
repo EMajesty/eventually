@@ -1,8 +1,8 @@
 use eventually_ai::{AiBackend, AiEvent, AiRequest, PromptPolicy, TokenUsage};
 use eventually_auth::{AuthClient, CharacterCredential, CredentialStore};
 use eventually_core::{
-    Action, AiActivity, AppState, Command, CommandRegistry, Freshness, InputEngine, InputEvent,
-    Key, Mode, Page, ThemeConfig,
+    Action, AiActivity, AppState, Command, CommandRegistry, EntityRef, Freshness, InputEngine,
+    InputEvent, Key, Mode, Page, ThemeConfig,
 };
 use eventually_esi::{DataSource, EsiClient};
 use eventually_mining::{
@@ -107,6 +107,14 @@ enum UniverseEvent {
     Status(String),
     Installed(UniverseDb, String),
     Failed(String),
+    Finder(u64, Vec<FinderResult>),
+}
+#[derive(Debug, Clone)]
+pub struct FinderResult {
+    pub label: String,
+    pub detail: String,
+    pub entity: Option<EntityRef>,
+    pub page: Option<Page>,
 }
 enum MiningEvent {
     Ranking(Vec<OreValuation>),
@@ -133,6 +141,10 @@ pub struct App {
     pub started: Option<Instant>,
     pub duration: Option<Duration>,
     pub leader_popup: bool,
+    pub context_popup: bool,
+    pub finder_popup: bool,
+    pub finder_results: Vec<FinderResult>,
+    finder_generation: u64,
     pub search: String,
     pub palette: Palette,
     pub backend_name: &'static str,
@@ -207,6 +219,10 @@ impl App {
             started: None,
             duration: None,
             leader_popup: false,
+            context_popup: false,
+            finder_popup: false,
+            finder_results: Vec::new(),
+            finder_generation: 0,
             search: String::new(),
             palette: Palette {
                 primary: "green".into(),
@@ -389,6 +405,16 @@ impl App {
     pub fn key(&mut self, key: Key) {
         let event = self.input.handle(key);
         self.leader_popup = matches!(event, InputEvent::Leader(_));
+        if matches!(event, InputEvent::ModeChanged(Mode::Normal)) {
+            self.context_popup = false;
+            self.finder_popup = false;
+        }
+        if let InputEvent::BufferChanged(text) = &event
+            && self.finder_popup
+        {
+            self.search = text.clone();
+            self.global_search();
+        }
         if let InputEvent::Action(action) = event {
             self.action(action);
         }
@@ -399,7 +425,25 @@ impl App {
             Action::SubmitCommand(text) => self.command(&text),
             Action::SubmitSearch(text) => {
                 self.search = text;
-                self.state.status = "search updated".into();
+                if self.finder_popup {
+                    self.global_search();
+                } else {
+                    self.state.status = "search updated".into();
+                }
+            }
+            Action::GlobalFinder => {
+                self.finder_popup = true;
+                self.context_popup = false;
+                self.finder_results = page_results();
+                self.state.selected = 0;
+                self.input.begin_search();
+                self.state.status = "global finder · type a query and press Enter".into();
+            }
+            Action::ContextMenu => {
+                self.context_popup = true;
+                self.finder_popup = false;
+                self.state.selected = 0;
+                self.state.status = "context actions · j/k then Enter · Esc closes".into();
             }
             Action::Navigate(page) => self.state.navigate(page),
             Action::Quit => self.quit = true,
@@ -444,6 +488,8 @@ impl App {
                     format!("no further match for '{}'", self.search)
                 }
             }
+            Action::Activate if self.context_popup => self.activate_context(),
+            Action::Activate if self.finder_popup => self.activate_finder(),
             Action::Activate if self.state.page == Page::Advisor => {
                 self.state.status = "press :ask <prompt> to ask the advisor".into()
             }
@@ -576,6 +622,7 @@ impl App {
                     eventually_core::command::WaypointCommand::Set{destination,append,confirmed}=>self.waypoint(destination,append,confirmed),
                 },
                 Command::Bookmark(command)=>self.bookmark(command),
+                Command::Doctor(scope)=>self.doctor(scope.as_deref()),
                 Command::Refresh(scope) => match scope.as_deref() {
                     None => self.refresh_page(true),
                     Some("status") => self.refresh_status(true),
@@ -616,6 +663,178 @@ impl App {
             };
             let _ = tx.send(e).await;
         });
+    }
+    fn doctor(&mut self, scope: Option<&str>) {
+        self.state.navigate(Page::Doctor);
+        let mut rows = Vec::new();
+        let selected = |x: &str| scope.is_none() || scope == Some(x);
+        if selected("ai") {
+            rows.push(format!(
+                "AI       configured backend {} · use :ai status for request state",
+                self.backend_name
+            ));
+        }
+        if selected("esi") {
+            rows.push(format!(
+                "ESI      {} · {:?}",
+                self.state.public.connectivity, self.state.public.freshness
+            ));
+        }
+        if selected("auth") {
+            rows.push(format!(
+                "AUTH     {} · {} character(s)",
+                self.state.character.auth_status,
+                self.state.character.characters.len()
+            ));
+            rows.push(format!(
+                "WAYPOINT {}",
+                if self.navigation_config.waypoint_enabled {
+                    "optional capability enabled; verify scope with :auth scopes"
+                } else {
+                    "optional capability disabled"
+                }
+            ));
+        }
+        if selected("sde") {
+            rows.push(format!("SDE      {}", self.sde_status));
+        }
+        rows.push("Remediation: :login · :sde install · :status · :ai status".into());
+        self.state.status = rows.join("\n");
+    }
+    fn global_search(&mut self) {
+        self.finder_generation = self.finder_generation.wrapping_add(1);
+        let generation = self.finder_generation;
+        let query = self.search.clone();
+        if query.trim().is_empty() {
+            self.finder_results = page_results();
+            return;
+        }
+        let Some(db) = self.universe.clone() else {
+            self.finder_results = page_results()
+                .into_iter()
+                .filter(|x| x.label.to_lowercase().contains(&query.to_lowercase()))
+                .collect();
+            return;
+        };
+        let tx = self.universe_tx.clone();
+        tokio::spawn(async move {
+            let mut out = page_results()
+                .into_iter()
+                .filter(|x| x.label.to_lowercase().contains(&query.to_lowercase()))
+                .collect::<Vec<_>>();
+            if let Ok(rows) = db.search(&query, 40).await {
+                out.extend(rows.into_iter().map(|x| {
+                    let entity = match x.kind {
+                        EntityKind::System => Some(EntityRef::System(x.id)),
+                        EntityKind::Region => Some(EntityRef::Region(x.id)),
+                        EntityKind::Station => Some(EntityRef::Station(x.id)),
+                        EntityKind::Agent => Some(EntityRef::Agent(x.id)),
+                        EntityKind::Ship => Some(EntityRef::Ship(x.id)),
+                        EntityKind::Skill => Some(EntityRef::Skill(x.id)),
+                        _ => Some(EntityRef::Item(x.id)),
+                    };
+                    FinderResult {
+                        label: x.name,
+                        detail: format!("{:?} · {}", x.kind, x.id),
+                        entity,
+                        page: None,
+                    }
+                }));
+            }
+            out.truncate(50);
+            let _ = tx.send(UniverseEvent::Finder(generation, out)).await;
+        });
+    }
+    fn activate_finder(&mut self) {
+        let Some(result) = self
+            .finder_results
+            .get(
+                self.state
+                    .selected
+                    .min(self.finder_results.len().saturating_sub(1)),
+            )
+            .cloned()
+        else {
+            return;
+        };
+        self.finder_popup = false;
+        if let Some(page) = result.page {
+            self.state.navigate(page);
+            return;
+        }
+        if let Some(entity) = result.entity {
+            self.open_entity(entity, result.label)
+        }
+    }
+    fn open_entity(&mut self, entity: EntityRef, label: String) {
+        self.state.context.selected_entity = Some(entity.clone());
+        match entity {
+            EntityRef::System(id) => {
+                self.state.context.planning_origin = Some(id);
+                self.select_system(label)
+            }
+            EntityRef::Region(_) => self.select_region(label),
+            EntityRef::Item(_) | EntityRef::Ship(_) | EntityRef::Skill(_) | EntityRef::Agent(_) => {
+                self.find_static(label, None)
+            }
+            EntityRef::Station(_) => {
+                self.state.status = format!("selected station {label}; station detail is partial")
+            }
+            EntityRef::MarketOpportunity(_) => self.state.navigate(Page::Market),
+            EntityRef::MiningProfile(_) => self.state.navigate(Page::Mining),
+            EntityRef::SavedRoute(_) => self.state.navigate(Page::Navigation),
+        }
+    }
+    pub fn context_actions(&self) -> Vec<(&'static str, &'static str)> {
+        let mut a = vec![
+            ("Ask advisor", "Attach visible bounded context"),
+            ("Copy identifier", "Clipboard integration unavailable"),
+        ];
+        match self.state.context.selected_entity {
+            Some(EntityRef::System(_)) => {
+                a.insert(0, ("Inspect intelligence", "Open public activity view"));
+                a.insert(1, ("Open route planner", "Use as planning origin"));
+                a.insert(2, ("Add bookmark", "Persist selected system"));
+            }
+            Some(EntityRef::Item(_) | EntityRef::Ship(_)) => {
+                a.insert(0, ("Inspect", "Open static details"));
+                a.insert(1, ("Open market", "Use selected item"));
+            }
+            Some(EntityRef::Skill(_)) => a.insert(0, ("Inspect skill", "Open requirements")),
+            _ => {}
+        }
+        a
+    }
+    fn activate_context(&mut self) {
+        let actions = self.context_actions();
+        let Some((name, _)) = actions.get(self.state.selected.min(actions.len().saturating_sub(1)))
+        else {
+            return;
+        };
+        self.context_popup = false;
+        match *name {
+            "Ask advisor" => {
+                self.state.navigate(Page::Advisor);
+                self.state.status =
+                    "use :ask <prompt>; selected entity context will be attached when enabled"
+                        .into()
+            }
+            "Inspect intelligence" => {
+                self.state.navigate(Page::Intelligence);
+                self.refresh_intel(false)
+            }
+            "Open route planner" => self.state.navigate(Page::Navigation),
+            "Open market" => self.state.navigate(Page::Market),
+            "Add bookmark" => {
+                if let Some(name) = self.state.public.selected_system.clone() {
+                    self.bookmark(eventually_core::command::BookmarkCommand::Add(name))
+                }
+            }
+            "Copy identifier" => {
+                self.state.status = "clipboard integration is not configured".into()
+            }
+            _ => self.state.status = format!("{name} selected"),
+        }
     }
     fn check_sde(&mut self) {
         let Some(manager) = self.sde_manager.clone() else {
@@ -1337,6 +1556,12 @@ impl App {
         while let Ok(event) = self.universe_rx.try_recv() {
             match event {
                 UniverseEvent::Found(item, attrs, requirements) => {
+                    self.state.context.selected_item = Some(item.id);
+                    self.state.context.selected_entity = Some(match item.category_id {
+                        Some(6) => EntityRef::Ship(item.id),
+                        Some(16) => EntityRef::Skill(item.id),
+                        _ => EntityRef::Item(item.id),
+                    });
                     self.static_attributes = attrs;
                     self.static_requirements = requirements;
                     self.state.status = format!("static item selected: {}", item.name);
@@ -1356,6 +1581,14 @@ impl App {
                     self.sde_cancel = None;
                     self.state.error = Some(e)
                 }
+                UniverseEvent::Finder(generation, results)
+                    if generation == self.finder_generation =>
+                {
+                    self.finder_results = results;
+                    self.state.selected = 0;
+                    self.state.status = format!("{} finder results", self.finder_results.len());
+                }
+                UniverseEvent::Finder(_, _) => {}
             }
         }
     }
@@ -2117,6 +2350,9 @@ impl App {
                 ))),
             }
         }
+        if self.messages.len() > 200 {
+            self.messages.drain(..self.messages.len() - 200);
+        }
         if self.task.as_ref().is_some_and(JoinHandle::is_finished) {
             let task = self.task.take().expect("task was checked");
             match task.now_or_never() {
@@ -2157,6 +2393,8 @@ impl App {
                     constellation,
                     region,
                 } => {
+                    self.state.context.planning_origin = Some(id);
+                    self.state.context.selected_entity = Some(EntityRef::System(id));
                     self.state.public.selected_system_id = Some(id);
                     self.state.public.selected_system = Some(name.clone());
                     self.state.public.security_status = Some(data.data.security_status);
@@ -2170,12 +2408,15 @@ impl App {
                     }
                 }
                 EsiEvent::Region { id, name } => {
+                    self.state.context.selected_entity = Some(EntityRef::Region(id));
                     self.state.public.selected_region_id = Some(id);
                     self.state.public.selected_region = Some(name.clone());
                     self.state.status = format!("market region selected: {name}");
                     self.refresh_market(false);
                 }
                 EsiEvent::Item { id, name } => {
+                    self.state.context.selected_item = Some(id);
+                    self.state.context.selected_entity = Some(EntityRef::Item(id));
                     self.state.public.selected_item_id = Some(id);
                     self.state.public.selected_item = Some(name.clone());
                     self.state.status = format!("market item selected: {name}");
@@ -2237,6 +2478,7 @@ impl App {
                     detail,
                 } => {
                     self.state.public.route = systems;
+                    self.state.context.destination = self.state.public.route.last().copied();
                     self.state.public.route_destination = Some(destination);
                     self.state.status = detail;
                 }
@@ -2262,6 +2504,7 @@ impl App {
                     self.state.character.ship_name = ship.as_ref().map(|x| x.ship_name.clone());
                     self.state.character.ship_type_id = ship.map(|x| x.ship_type_id);
                     self.state.character.solar_system_id = location.map(|x| x.solar_system_id);
+                    self.state.context.character_location = self.state.character.solar_system_id;
                     self.state.character.online = online.map(|x| x.online);
                     self.state.character.wallet_balance = wallet;
                     self.state.character.market_orders = orders
@@ -2347,6 +2590,24 @@ impl App {
     pub fn mode(&self) -> Mode {
         self.input.mode()
     }
+}
+
+pub(crate) fn page_results() -> Vec<FinderResult> {
+    Page::ALL
+        .into_iter()
+        .map(|p| FinderResult {
+            label: p.title().into(),
+            detail: "page".into(),
+            entity: None,
+            page: Some(p),
+        })
+        .chain([FinderResult {
+            label: "Doctor".into(),
+            detail: "readiness diagnostics".into(),
+            entity: None,
+            page: Some(Page::Doctor),
+        }])
+        .collect()
 }
 
 impl Drop for App {
@@ -2521,6 +2782,13 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         });
     }
+    fn test_app() -> App {
+        App::new(
+            AppState::new(Page::Dashboard, true),
+            InputEngine::default(),
+            Arc::new(MockBackend),
+        )
+    }
 
     #[tokio::test]
     async fn end_to_end_keyboard_workflow() {
@@ -2610,5 +2878,41 @@ mod tests {
         let context = build_public_context(&state, 256);
         assert!(context.len() <= 256);
         assert!(context.contains("planning_system"));
+    }
+    #[test]
+    fn contextual_actions_follow_stable_entity_type() {
+        let mut app = test_app();
+        app.state.context.selected_entity = Some(EntityRef::System(30000142));
+        let names = app
+            .context_actions()
+            .into_iter()
+            .map(|x| x.0)
+            .collect::<Vec<_>>();
+        assert!(names.contains(&"Inspect intelligence"));
+        assert!(names.contains(&"Open route planner"));
+        app.state.context.selected_entity = Some(EntityRef::Item(34));
+        let names = app
+            .context_actions()
+            .into_iter()
+            .map(|x| x.0)
+            .collect::<Vec<_>>();
+        assert!(names.contains(&"Open market"));
+    }
+    #[test]
+    fn global_finder_opens_without_network() {
+        let mut app = test_app();
+        app.action(Action::GlobalFinder);
+        assert!(app.finder_popup);
+        assert!(app.finder_results.iter().any(|x| x.label == "Dashboard"));
+    }
+    #[test]
+    fn advisor_retention_is_bounded() {
+        let mut app = test_app();
+        for i in 0..250 {
+            app.messages.push(ChatMessage::Diagnostic(i.to_string()));
+        }
+        app.drain_ai();
+        assert_eq!(app.messages.len(), 200);
+        assert!(matches!(&app.messages[0],ChatMessage::Diagnostic(x) if x=="50"));
     }
 }

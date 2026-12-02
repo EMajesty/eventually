@@ -49,6 +49,7 @@ pub enum Command {
     Nearby { jumps: u16, highsec: bool },
     Waypoint(WaypointCommand),
     Bookmark(BookmarkCommand),
+    Doctor(Option<String>),
     Quit,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,6 +211,18 @@ impl CommandRegistry {
                     ));
                 }
             },
+            "doctor" => {
+                let scope = args.get(1).cloned();
+                if scope
+                    .as_deref()
+                    .is_some_and(|x| !matches!(x, "auth" | "esi" | "sde" | "ai"))
+                {
+                    return Err(CommandError::Invalid(
+                        "doctor expects auth, esi, sde, or ai".into(),
+                    ));
+                }
+                Command::Doctor(scope)
+            }
             "fit" => Command::Navigate(Page::Fittings),
             "skills" => Command::Navigate(Page::Skills),
             "wallet" => Command::Navigate(Page::Wallet),
@@ -320,13 +333,22 @@ impl CommandRegistry {
     }
     #[must_use]
     pub fn complete(&self, input: &str) -> Vec<String> {
-        const NAMES: [&str; 71] = [
+        const NAMES: [&str; 85] = [
             "help",
             "dashboard",
             "market",
             "mining",
             "intel",
             "route",
+            "route compare",
+            "nearby --jumps",
+            "waypoint enable",
+            "waypoint status",
+            "waypoint set",
+            "waypoint append",
+            "bookmark add",
+            "bookmark remove",
+            "bookmark list",
             "fit",
             "skills",
             "wallet",
@@ -392,6 +414,11 @@ impl CommandRegistry {
             "trade watch add",
             "trade watch remove",
             "trade refresh",
+            "doctor",
+            "doctor auth",
+            "doctor esi",
+            "doctor sde",
+            "doctor ai",
         ];
         let s = input.trim_start_matches(':');
         NAMES

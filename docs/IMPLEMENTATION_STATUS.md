@@ -1,0 +1,53 @@
+# Implementation status audit
+
+Audited against the repository and automated tests on 2026-12-02. Labels mean:
+
+- **Implemented**: reachable behavior executes end to end with deterministic coverage.
+- **Partial**: useful behavior exists, but an advertised workflow or data dimension is incomplete.
+- **Experimental**: deterministic implementation exists but gameplay validation or breadth is deliberately narrow.
+- **Unverified**: live service/game behavior has not been exercised by this audit.
+- **Planned**: placeholder only; no fabricated data is displayed.
+
+The presence of a command enum, domain type, or panel is not considered completion.
+
+## Foundation and integration
+
+| Area | Status | Evidence and limitations |
+|---|---|---|
+| Modal input, commands, adaptive layout, minimum-size recovery | Implemented | Tested input transitions and 1×1 through expanded rendering; Ctrl+i may arrive as Tab in some terminals, so Ctrl+o plus command/page navigation is the reliable alternative. |
+| Semantic view history | Implemented | M007B snapshots page, panel, selection, scroll and operational context; refresh/resize does not add entries. Page-specific free-text sort/filter state is still owned by individual views. |
+| Stable entity references and cross-view actions | Partial | Items, ships, skills, systems, regions, stations and agents have typed stable-ID references. Context actions cover the common system/item paths; market opportunities, profiles and saved-route references exist but not every list emits one yet. |
+| Contextual menu (`Space Space`) | Implemented | Actions are derived from selected entity; unsupported clipboard is visibly disabled. Waypoints remain outside the menu and retain typed confirmation. |
+| Global finder (`Space /`) | Implemented | Pages plus indexed SDE entities, bounded to 50. Searches are local, asynchronous, exact/prefix-ranked by the SDE query, and obsolete generations are ignored. Bookmark/watchlist/profile result providers remain partial. |
+| Operational context | Partial | Separates character location, planning origin, selected entity/item, destination, budget and cargo. Visible dashboard labels distinguish actual location from planning location. Not all legacy subviews consume every field yet. |
+| Background operations | Partial | Existing bounded channels keep AI, ESI, SDE, mining, trading and routing responsive; dashboard/doctor expose active requests and states. There is not yet a unified historical operations queue with per-operation cancellation. |
+| First-run doctor | Implemented | `:doctor [auth|esi|sde|ai]` and `eventually doctor [scope]` provide redacted remediation. Live ESI reachability can degrade cleanly to cached/static workflows. |
+
+## Data and feature milestones
+
+| Area | Status | Evidence and limitations |
+|---|---|---|
+| Codex advisor and mock backend | Implemented | Real Codex is default, mock is explicit, JSONL parsing/cancellation/timeout covered. Markdown is intentionally narrow. Session resume is not implemented. |
+| Public ESI cache/scheduler | Partial | Persistent cache, stale fallback, conditional validation, retries, pagination helpers and deduplication exist. Endpoint-group rate budgeting and a general priority queue are not complete. |
+| EVE SSO and private telemetry | Partial | PKCE, verified JWTs, refresh, credential isolation and core character telemetry work. Keyring backend is explicitly unavailable; wallet journal/transaction/assets are modeled but detailed TUI browsing remains partial. Real SSO was previously owner-verified, not repeated in CI. |
+| SDE lifecycle and static queries | Implemented | Explicit download/import, atomic replacement, offline search, graph, skills and industry records. Advanced item attribute curation and market-group browsing are partial. |
+| Dashboard | Partial | Server, character, ship, actual/planning location, wallet, route, mining-plan, scan count and freshness appear. Recent activity aggregation and collapsible panels remain limited. |
+| Mining | Experimental | Venture + Miner I/II deterministic baseline, ore ranking, session planning, processing comparison, ledger and upgrades exist. The model excludes mining critical successes, stochastic unit rounding, drones, implants, residue and unrestricted dogma effects; these exclusions are displayed. Candidate location text is not a live resource detector. |
+| Trading | Experimental | Quantity-aware execution, fees, liquidity, constrained route-compatible heuristic baskets and persistence exist. The ordinary scan currently finds same-station immediate spreads for a selected item; it is not a full cross-region arbitrage crawler. Broker/standing/facility values require explicit assumptions. |
+| Navigation | Partial | Offline constrained routes, corrected security classes, activity history/risk, nearby discovery, multi-stop algorithms, bookmarks and confirmed waypoint writes exist. The TUI exposes route/nearby/bookmark workflows; avoidance-list and stop-list command UX is not fully exposed. Routes cover static stargates only. |
+| Fittings | Planned | Placeholder; no fitting simulator or fabricated active fit. |
+| Missions | Planned | Placeholder; no mission intelligence or progress claims. |
+
+## Correctness review
+
+- **Corrected in M007B:** high security begins at raw SDE security `0.45`, because normal one-decimal gameplay rounding displays it as `0.5`. The former `0.5` raw cutoff incorrectly rejected some high-security systems. Regression tests cover `0.449999`, `0.45`, tiny positive values and zero. Source: [official system-security guide](https://developers.eveonline.com/docs/guides/system-security/).
+- Mining lasers were changed to four-times-faster cycles with proportionally adjusted cycle yield, retaining yield over time. The current supported baseline uses 15-second Miner cycles and explicitly excludes expected critical-success yield and stochastic rounding. Source: [Catalyst expansion notes](https://www.eveonline.com/news/view/catalyst-expansion-notes). The Venture role bonus (100%) and Mining Frigate bonus (5% per level) multiply once; the Mining skill bonus multiplies once. Module amounts remain a narrow verified fixture and must be checked against the installed SDE before broadening support.
+- Mining hold is a dedicated profile field and is never substituted for general trade cargo. Trade cargo remains a manual general-purpose assumption.
+- Ore valuation uses per-unit SDE volume. Reprocessing truncates to whole official portions; compression comparisons require an explicit SDE relationship and facility access.
+- Market execution consumes multiple orders in price order, enforces remaining quantity/minimum volume/range/accessibility, reports partial fills and weighted price, and records consumed order IDs. Basket selection never mixes route keys. It is a greedy heuristic and does not claim global optimality.
+- Sales tax is charged on gross sale proceeds. Broker fees apply only when the scenario creates a sell order; immediate execution does not silently add one. Current skill/standing/facility-specific fees are manual when unavailable.
+- Route hauling is charged once per configured jump. Travel time is an explicit seconds-per-jump estimate, not exact flight time. Missing intelligence adds a visible configurable penalty; stale data adds a separate penalty and zero activity is not labeled safe.
+
+## Known command and UI gaps
+
+The following documented ambitions remain partial: complete regional/cross-region trade scans, saved fitting/profile editors, detailed asset and wallet-history browsers, rich market-group navigation, navigation avoidance/stop editors, a unified cancellable operations history, clipboard integration, and finder providers for every persisted user object. Documentation should use the labels above until those paths are executable.

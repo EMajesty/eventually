@@ -12,6 +12,6 @@ pub use config::{
 };
 pub use input::{InputEngine, InputEvent, Key, Mode};
 pub use state::{
-    Action, AiActivity, AppState, CharacterDataState, CharacterSummary, Freshness, Page,
-    PublicDataState,
+    Action, AiActivity, AppState, CharacterDataState, CharacterSummary, EntityRef, Freshness,
+    OperationalContext, Page, PublicDataState,
 };

@@ -29,6 +29,12 @@ pub fn render(frame: &mut Frame, app: &App) {
     if app.leader_popup {
         leader(frame, area);
     }
+    if app.context_popup {
+        context_menu(frame, area, app);
+    }
+    if app.finder_popup {
+        finder(frame, area, app);
+    }
 }
 
 fn header(frame: &mut Frame, area: Rect, app: &App) {
@@ -67,10 +73,74 @@ fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         Page::Help => frame.render_widget(Paragraph::new(
             "NORMAL  j/k move · gg/G ends · Ctrl+d/u half page\n        h/l or Tab panels · / search · : command\n        Space leader · ? help · Esc normal\n\nCOMMAND :ask <prompt> · :research <prompt> · :ai cancel\n        :dashboard · :market · :mining · :intel · :route\n        :fit · :skills · :wallet · :missions · :q"
         ).wrap(Wrap { trim: false }).scroll((app.state.scroll, 0)), area),
+        Page::Doctor=>frame.render_widget(Paragraph::new(format!("READINESS\n\n{}\n\nRun :doctor [auth|esi|sde|ai] to narrow checks.\nHeadless: eventually doctor",app.state.status)).block(panel_block("Doctor",true,app)).wrap(Wrap{trim:false}),area),
         page => frame.render_widget(Paragraph::new(format!(
             "{}\n\nNot yet implemented. No live data is shown.", page.title()
         )).block(panel_block(page.title(), true, app)).wrap(Wrap { trim: false }), area),
     }
+}
+
+fn popup_area(area: Rect, width: u16, height: u16) -> Rect {
+    let w = width.min(area.width.saturating_sub(2)).max(1);
+    let h = height.min(area.height.saturating_sub(2)).max(1);
+    Rect::new(
+        area.x + (area.width.saturating_sub(w)) / 2,
+        area.y + (area.height.saturating_sub(h)) / 2,
+        w,
+        h,
+    )
+}
+fn context_menu(frame: &mut Frame, area: Rect, app: &App) {
+    let actions = app.context_actions();
+    let text = actions
+        .iter()
+        .enumerate()
+        .map(|(i, (name, reason))| {
+            format!(
+                "{} {} · {}",
+                if i == app.state.selected { "›" } else { " " },
+                name,
+                reason
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let a = popup_area(area, 56, actions.len() as u16 + 4);
+    frame.render_widget(Clear, a);
+    frame.render_widget(
+        Paragraph::new(text)
+            .block(panel_block("Context actions · Space Space", true, app))
+            .wrap(Wrap { trim: true }),
+        a,
+    );
+}
+fn finder(frame: &mut Frame, area: Rect, app: &App) {
+    let text = if app.finder_results.is_empty() {
+        "No local matches. Install the SDE for entity search.".into()
+    } else {
+        app.finder_results
+            .iter()
+            .take(20)
+            .enumerate()
+            .map(|(i, x)| {
+                format!(
+                    "{} {}  {}",
+                    if i == app.state.selected { "›" } else { " " },
+                    x.label,
+                    x.detail
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let a = popup_area(area, 72, 24);
+    frame.render_widget(Clear, a);
+    frame.render_widget(
+        Paragraph::new(text)
+            .block(panel_block("Global finder · Space /", true, app))
+            .wrap(Wrap { trim: true }),
+        a,
+    );
 }
 
 fn static_data(frame: &mut Frame, area: Rect, app: &App) {
@@ -363,7 +433,7 @@ fn public_dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass
         freshness_label(p.freshness)
     );
     let operations = format!(
-        "ESI requests  {}\nCache entries {}\nLast sync     {}\nPlanning      {}\nCharacter     {}\nShip          {}\nLocation ID   {}\nWallet        {}",
+        "ESI requests  {}\nCache entries {}\nLast sync     {}\nPlanning      {}\nCharacter     {}\nShip          {}\nActual loc ID {}\nWallet        {}\nActive route  {} jumps\nMining        {}\nWatch/scan    {} candidates",
         p.active_requests,
         p.cache_entries,
         p.last_sync
@@ -382,7 +452,12 @@ fn public_dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass
         app.state
             .character
             .wallet_balance
-            .map_or_else(|| "UNAVAILABLE".into(), |x| format!("{x:.2} ISK"))
+            .map_or_else(|| "UNAVAILABLE".into(), |x| format!("{x:.2} ISK")),
+        p.route.len().saturating_sub(1),
+        app.mining_plan
+            .as_ref()
+            .map_or("no active plan", |_| "plan available"),
+        app.trading_opportunities.len()
     );
     panels(
         frame,
@@ -463,11 +538,11 @@ fn market(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
 fn navigation(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
     let p = &app.state.public;
     let summary = format!(
-        "Origin      {}\nDestination {}\nPreference  shortest\nJumps       {}\n{}",
+        "Origin      {}\nDestination {}\nEngine      local SDE graph\nJumps       {}\n{}",
         p.selected_system.as_deref().unwrap_or("UNAVAILABLE"),
         p.route_destination.as_deref().unwrap_or("UNAVAILABLE"),
         p.route.len().saturating_sub(1),
-        freshness_label(p.freshness)
+        "Strategy and intelligence coverage are shown in the status line after calculation"
     );
     let route = if p.route.is_empty() {
         "Use :route <destination> after selecting a planning system.".into()
@@ -882,6 +957,27 @@ mod tests {
             (160, 50),
         ] {
             draw(w, h);
+        }
+    }
+    #[test]
+    fn finder_context_and_doctor_render_across_layouts() {
+        for (w, h) in [(32, 20), (40, 60), (80, 24), (100, 60), (160, 50)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let mut app = App::new(
+                AppState::new(Page::Doctor, true),
+                InputEngine::default(),
+                Arc::new(MockBackend),
+            );
+            app.state.status =
+                "AI ready\nESI offline · cached workflows available\nSDE installed".into();
+            app.finder_popup = true;
+            app.finder_results = crate::app::page_results();
+            terminal.draw(|f| render(f, &app)).unwrap();
+            app.finder_popup = false;
+            app.context_popup = true;
+            app.state.context.selected_entity = Some(eventually_core::EntityRef::System(30000142));
+            terminal.draw(|f| render(f, &app)).unwrap();
         }
     }
 

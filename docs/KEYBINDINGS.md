@@ -37,6 +37,14 @@ Public data: `:status`, `:system <name>`, `:system info`, `:intel [system]`,
 `:cache status`, `:cache clear`, and `:esi status`. Destructive clearing
 requires `:cache clear confirm`.
 
+`Space Space` opens entity-derived contextual actions. `Space /` opens the
+offline global finder; type to search and use j/k, Enter, and Esc. `Ctrl+i` is
+encoded as Tab by some terminals and may therefore move to the next panel;
+Ctrl+o plus finder/commands is the documented portable alternative.
+
+Diagnostics: `:doctor`, `:doctor auth`, `:doctor esi`, `:doctor sde`, and
+`:doctor ai`.
+
 Navigation: `:route <destination> [--highsec|--risk-aware]`,
 `:route compare <destination>`, `:nearby --jumps N [--highsec]`,
 `:bookmark add|remove|list`, and `:waypoint enable|status|set|append`.

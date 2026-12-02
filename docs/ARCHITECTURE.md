@@ -19,6 +19,12 @@ neither HTTP, SQLite, Ratatui nor AI. Universe supplies graph records, storage
 persists observations and user state, ESI isolates waypoint effects, and the
 TUI coordinates them through typed events.
 
+Cross-view navigation uses stable `EntityRef` values and a shared operational
+context. Semantic history snapshots page, focused panel, selection, scroll and
+context; refresh and resize are not history events. Global finder queries local
+SDE indexes asynchronously with bounded results and ignores obsolete query
+generations. Character location and planning origin are separate fields.
+
 eventually-universe owns current SDE manifest discovery, bounded streaming
 JSONL import, schema-versioned static storage, local search, typed entity and
 industry queries, skill traversal, and the stargate graph. Its replaceable

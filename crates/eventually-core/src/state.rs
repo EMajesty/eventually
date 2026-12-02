@@ -18,6 +18,7 @@ pub enum Page {
     Items,
     StaticData,
     Help,
+    Doctor,
 }
 
 impl Page {
@@ -52,8 +53,36 @@ impl Page {
             Self::Items => "Item intelligence",
             Self::StaticData => "Static data",
             Self::Help => "Help",
+            Self::Doctor => "Readiness doctor",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EntityRef {
+    Item(i64),
+    Ship(i64),
+    Skill(i64),
+    System(i64),
+    Station(i64),
+    Region(i64),
+    Agent(i64),
+    MarketOpportunity(String),
+    MiningProfile(String),
+    SavedRoute(String),
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OperationalContext {
+    pub character_location: Option<i64>,
+    pub planning_origin: Option<i64>,
+    pub selected_entity: Option<EntityRef>,
+    pub selected_item: Option<i64>,
+    pub selected_opportunity: Option<String>,
+    pub destination: Option<i64>,
+    pub mining_profile: Option<String>,
+    pub trading_profile: Option<String>,
+    pub budget_isk: Option<f64>,
+    pub cargo_m3: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -154,6 +183,8 @@ pub enum Action {
     SubmitInsert(String),
     LeaderPending,
     Unavailable(&'static str),
+    ContextMenu,
+    GlobalFinder,
     None,
 }
 
@@ -169,8 +200,18 @@ pub struct AppState {
     pub error: Option<String>,
     pub public: PublicDataState,
     pub character: CharacterDataState,
-    back: VecDeque<Page>,
-    forward: VecDeque<Page>,
+    pub context: OperationalContext,
+    back: VecDeque<ViewSnapshot>,
+    forward: VecDeque<ViewSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ViewSnapshot {
+    page: Page,
+    selected: usize,
+    scroll: u16,
+    panel: usize,
+    context: OperationalContext,
 }
 
 impl AppState {
@@ -201,13 +242,15 @@ impl AppState {
                 auth_status: "not configured".into(),
                 ..CharacterDataState::default()
             },
+            context: OperationalContext::default(),
             back: VecDeque::with_capacity(64),
             forward: VecDeque::with_capacity(64),
         }
     }
     pub fn navigate(&mut self, page: Page) {
         if page != self.page {
-            bounded_push(&mut self.back, self.page);
+            let current = self.snapshot();
+            bounded_push(&mut self.back, current);
             self.forward.clear();
             self.page = page;
             self.scroll = 0;
@@ -215,15 +258,17 @@ impl AppState {
         }
     }
     pub fn back(&mut self) {
-        if let Some(page) = self.back.pop_back() {
-            bounded_push(&mut self.forward, self.page);
-            self.page = page;
+        if let Some(view) = self.back.pop_back() {
+            let current = self.snapshot();
+            bounded_push(&mut self.forward, current);
+            self.restore(view);
         }
     }
     pub fn forward(&mut self) {
-        if let Some(page) = self.forward.pop_back() {
-            bounded_push(&mut self.back, self.page);
-            self.page = page;
+        if let Some(view) = self.forward.pop_back() {
+            let current = self.snapshot();
+            bounded_push(&mut self.back, current);
+            self.restore(view);
         }
     }
     pub fn reduce(&mut self, action: &Action) {
@@ -248,8 +293,24 @@ impl AppState {
             _ => {}
         }
     }
+    fn snapshot(&self) -> ViewSnapshot {
+        ViewSnapshot {
+            page: self.page,
+            selected: self.selected,
+            scroll: self.scroll,
+            panel: self.panel,
+            context: self.context.clone(),
+        }
+    }
+    fn restore(&mut self, v: ViewSnapshot) {
+        self.page = v.page;
+        self.selected = v.selected;
+        self.scroll = v.scroll;
+        self.panel = v.panel;
+        self.context = v.context;
+    }
 }
-fn bounded_push(q: &mut VecDeque<Page>, p: Page) {
+fn bounded_push(q: &mut VecDeque<ViewSnapshot>, p: ViewSnapshot) {
     if q.len() == 64 {
         q.pop_front();
     }
@@ -262,10 +323,21 @@ mod tests {
     #[test]
     fn history_round_trip() {
         let mut s = AppState::new(Page::Dashboard, false);
+        s.selected = 3;
+        s.scroll = 7;
+        s.panel = 2;
+        s.context.selected_entity = Some(EntityRef::System(42));
         s.navigate(Page::Market);
         s.navigate(Page::Mining);
         s.back();
         assert_eq!(s.page, Page::Market);
+        s.back();
+        assert_eq!(
+            (s.page, s.selected, s.scroll, s.panel),
+            (Page::Dashboard, 3, 7, 2)
+        );
+        assert_eq!(s.context.selected_entity, Some(EntityRef::System(42)));
+        s.forward();
         s.forward();
         assert_eq!(s.page, Page::Mining)
     }

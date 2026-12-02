@@ -13,6 +13,9 @@
 - M007: navigation and geographical intelligence: local constrained routes,
   transparent relative-risk comparisons, multi-stop planning and explicit
   waypoint integration.
+- M007B: integration and workflow hardening: truthful implementation audit,
+  stable entity navigation, contextual actions, global finder, semantic
+  history, operational context and readiness diagnostics.
 - M008: mission and progression assistance.
 - M009: context-aware AI tools and optional local MCP server.
 - M010: historical analytics and opportunity optimization.

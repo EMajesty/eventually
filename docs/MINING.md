@@ -95,3 +95,14 @@ applies. Practical headless commands include `eventually mine profile`,
 
 M007 supplies static-gate jump distances for candidate and hauling routes. It
 does not infer live belt contents, temporary connections, competition, or safety.
+
+## M007B correctness audit
+
+CCP's Catalyst update made mining-laser cycles four times faster while reducing
+per-cycle yield proportionally so baseline yield over time remains unchanged.
+The supported Miner I/II model therefore uses a 15-second cycle. Venture's 100%
+role yield bonus, Mining Frigate's 5% per-level yield bonus, and Mining's 5%
+per-level bonus are each multiplied once. Critical successes and stochastic
+whole-unit rounding introduced by Catalyst are intentionally excluded and shown
+as limitations rather than folded into a misleading guaranteed yield. See the
+[official Catalyst expansion notes](https://www.eveonline.com/news/view/catalyst-expansion-notes).

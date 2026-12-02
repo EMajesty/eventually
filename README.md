@@ -9,6 +9,10 @@ gameplay or inspects the game client.
 See [docs/NAVIGATION.md](docs/NAVIGATION.md) for algorithms, risk limitations,
 waypoint authorization, and commands.
 
+Start with the [workflow-oriented user guide](docs/USER_GUIDE.md). The
+[implementation status audit](docs/IMPLEMENTATION_STATUS.md) distinguishes
+working, partial, experimental, unverified and planned behavior.
+
 ## Quick start
 
     nix develop
@@ -25,6 +29,7 @@ Headless commands do not start the TUI:
 
     cargo run -p eventually-cli -- ask "Explain mining"
     cargo run -p eventually-cli -- research "Explain current mining mechanics"
+    cargo run -p eventually-cli -- doctor
 
 The default AI backend is the installed Codex CLI. Copy
 [docs/config.example.toml](docs/config.example.toml) to the XDG configuration
