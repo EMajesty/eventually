@@ -1,5 +1,10 @@
 # Operations planning
 
+M014 permits bounded cached market discoveries to become real trading
+candidates instead of requiring only manually supplied opportunities. Planner
+hard constraints still apply and uncertain future sales never fund later
+steps.
+
 M013 industry candidates distinguish active preparation from passive slot time
 and eventual proceeds. Provider composition remains experimental: callers must
 supply deterministic manufacturing results and must not count the whole job as

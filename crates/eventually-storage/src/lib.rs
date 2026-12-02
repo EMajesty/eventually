@@ -3,6 +3,8 @@ use eventually_history::{
     ActivityKind, ActivitySession, CareerEvent, EventCategory, Observation, ObservationKind,
     SessionState,
 };
+use eventually_market::{Order, OrderRange, Side, SnapshotCoverage, SnapshotOrder};
+use eventually_mining::{CubicMetres, Isk};
 use eventually_planner::OperationPlan;
 use eventually_progression::{
     Goal, GoalStatus, GoalTarget, MissionObjective, MissionRecord, MissionStatus, Provenance,
@@ -150,6 +152,144 @@ pub struct StoredFitting {
 }
 
 impl Storage {
+    pub async fn configure_market_region(
+        &self,
+        region_id: i64,
+        name: &str,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        sqlx::query("INSERT INTO market_regions(region_id,name,enabled,added_at) VALUES(?,?,?,?) ON CONFLICT(region_id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled")
+            .bind(region_id).bind(name).bind(enabled).bind(unix_now()).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn market_regions(&self) -> Result<Vec<(i64, String, bool)>, StorageError> {
+        Ok(
+            sqlx::query("SELECT region_id,name,enabled FROM market_regions ORDER BY name")
+                .fetch_all(&self.pool)
+                .await?
+                .into_iter()
+                .map(|r| (r.get(0), r.get(1), r.get(2)))
+                .collect(),
+        )
+    }
+
+    /// Imports and activates a complete generation in one transaction. A failed
+    /// transaction leaves the previously active generation untouched.
+    pub async fn activate_market_snapshot(
+        &self,
+        coverage: &SnapshotCoverage,
+        orders: &[SnapshotOrder],
+    ) -> Result<i64, StorageError> {
+        self.store_market_snapshot(coverage, orders, true).await
+    }
+
+    /// Stores a generation and activates it only when requested *and* its
+    /// coverage is complete and internally consistent.
+    pub async fn store_market_snapshot(
+        &self,
+        coverage: &SnapshotCoverage,
+        orders: &[SnapshotOrder],
+        activate: bool,
+    ) -> Result<i64, StorageError> {
+        let mut tx = self.pool.begin().await?;
+        let id = sqlx::query("INSERT INTO market_snapshot_generations(region_id,observed_at,expires_at,expected_pages,received_pages,failed_pages_json,order_count,complete,consistent,active,warning) VALUES(?,?,?,?,?,?,?,?,?,0,?)")
+            .bind(coverage.region_id).bind(coverage.observed_at).bind(coverage.expires_at)
+            .bind(i64::from(coverage.expected_pages)).bind(i64::from(coverage.received_pages))
+            .bind(serde_json::to_string(&coverage.failed_pages)?).bind(orders.len() as i64)
+            .bind(coverage.complete).bind(coverage.consistent).bind(&coverage.warning)
+            .execute(&mut *tx).await?.last_insert_rowid();
+        for item in orders {
+            sqlx::query("INSERT INTO market_snapshot_orders(generation_id,region_id,type_id,order_id,side,location_id,system_id,unit_price,remaining,minimum_volume,order_range,accessible,unit_volume) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+                .bind(id).bind(item.region_id).bind(item.type_id).bind(item.order.id)
+                .bind(side_text(item.order.side)).bind(item.order.location_id).bind(item.order.system_id)
+                .bind(item.order.price.0.to_string()).bind(item.order.remaining as i64)
+                .bind(item.order.minimum as i64).bind(range_text(item.order.range))
+                .bind(item.order.accessible).bind(item.unit_volume.0.to_string())
+                .execute(&mut *tx).await?;
+        }
+        if activate && coverage.complete && coverage.consistent {
+            sqlx::query(
+                "UPDATE market_snapshot_generations SET active=0 WHERE region_id=? AND active=1",
+            )
+            .bind(coverage.region_id)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("UPDATE market_snapshot_generations SET active=1 WHERE id=?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    pub async fn market_coverage(&self) -> Result<Vec<SnapshotCoverage>, StorageError> {
+        let rows=sqlx::query("SELECT id,region_id,observed_at,expires_at,expected_pages,received_pages,failed_pages_json,order_count,complete,consistent,warning FROM market_snapshot_generations WHERE active=1 ORDER BY region_id")
+            .fetch_all(&self.pool).await?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(SnapshotCoverage {
+                    generation: r.get(0),
+                    region_id: r.get(1),
+                    observed_at: r.get(2),
+                    expires_at: r.get(3),
+                    expected_pages: u32::try_from(r.get::<i64, _>(4)).unwrap_or_default(),
+                    received_pages: u32::try_from(r.get::<i64, _>(5)).unwrap_or_default(),
+                    failed_pages: serde_json::from_str(&r.get::<String, _>(6))?,
+                    order_count: usize::try_from(r.get::<i64, _>(7)).unwrap_or_default(),
+                    complete: r.get(8),
+                    consistent: r.get(9),
+                    warning: r.get(10),
+                })
+            })
+            .collect()
+    }
+
+    pub async fn market_orders(
+        &self,
+        region_ids: &[i64],
+        type_ids: &[i64],
+        limit: usize,
+    ) -> Result<Vec<SnapshotOrder>, StorageError> {
+        // Bounds are applied before dynamic SQL construction; IDs are bound.
+        let regions: Vec<_> = region_ids.iter().copied().take(32).collect();
+        let types: Vec<_> = type_ids.iter().copied().take(2_000).collect();
+        let mut sql = String::from(
+            "SELECT o.region_id,o.type_id,o.order_id,o.side,o.location_id,o.system_id,o.unit_price,o.remaining,o.minimum_volume,o.order_range,o.accessible,o.unit_volume FROM market_snapshot_orders o JOIN market_snapshot_generations g ON g.id=o.generation_id AND g.active=1 WHERE 1=1",
+        );
+        if !regions.is_empty() {
+            sql.push_str(&format!(
+                " AND o.region_id IN ({})",
+                vec!["?"; regions.len()].join(",")
+            ));
+        }
+        if !types.is_empty() {
+            sql.push_str(&format!(
+                " AND o.type_id IN ({})",
+                vec!["?"; types.len()].join(",")
+            ));
+        }
+        sql.push_str(" ORDER BY o.type_id,o.side,o.unit_price LIMIT ?");
+        let mut query = sqlx::query(&sql);
+        for id in regions {
+            query = query.bind(id)
+        }
+        for id in types {
+            query = query.bind(id)
+        }
+        let rows = query
+            .bind(limit.clamp(1, 1_000_000) as i64)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter().map(snapshot_order_from_row).collect()
+    }
+
+    pub async fn prune_market_snapshots(&self, retain: usize) -> Result<u64, StorageError> {
+        let result=sqlx::query("DELETE FROM market_snapshot_generations WHERE active=0 AND id NOT IN (SELECT id FROM market_snapshot_generations WHERE active=0 ORDER BY observed_at DESC LIMIT ?)")
+            .bind(retain.min(100) as i64).execute(&self.pool).await?;
+        Ok(result.rows_affected())
+    }
     pub async fn save_fitting(
         &self,
         character_id: Option<i64>,
@@ -1075,6 +1215,60 @@ fn observation_from_row(row: sqlx::sqlite::SqliteRow) -> Observation {
         value: row.get(7),
     }
 }
+
+fn side_text(side: Side) -> &'static str {
+    match side {
+        Side::Buy => "buy",
+        Side::Sell => "sell",
+    }
+}
+fn range_text(range: OrderRange) -> String {
+    match range {
+        OrderRange::Station => "station".into(),
+        OrderRange::System => "system".into(),
+        OrderRange::Jumps(n) => format!("jumps:{n}"),
+        OrderRange::Region => "region".into(),
+    }
+}
+fn parse_range(value: &str) -> OrderRange {
+    match value {
+        "station" => OrderRange::Station,
+        "system" => OrderRange::System,
+        "region" => OrderRange::Region,
+        x if x.starts_with("jumps:") => OrderRange::Jumps(x[6..].parse().unwrap_or_default()),
+        _ => OrderRange::Station,
+    }
+}
+fn snapshot_order_from_row(row: sqlx::sqlite::SqliteRow) -> Result<SnapshotOrder, StorageError> {
+    let parse_decimal = |value: String| {
+        value.parse::<Decimal>().map_err(|error| {
+            StorageError::Json(serde_json::Error::io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                error,
+            )))
+        })
+    };
+    Ok(SnapshotOrder {
+        region_id: row.get(0),
+        type_id: row.get(1),
+        order: Order {
+            id: row.get(2),
+            side: if row.get::<String, _>(3) == "buy" {
+                Side::Buy
+            } else {
+                Side::Sell
+            },
+            location_id: row.get(4),
+            system_id: row.get(5),
+            price: Isk(parse_decimal(row.get(6))?),
+            remaining: u64::try_from(row.get::<i64, _>(7)).unwrap_or_default(),
+            minimum: u64::try_from(row.get::<i64, _>(8)).unwrap_or_default(),
+            range: parse_range(&row.get::<String, _>(9)),
+            accessible: row.get(10),
+        },
+        unit_volume: CubicMetres(parse_decimal(row.get(11))?),
+    })
+}
 fn log_from_row(row: sqlx::sqlite::SqliteRow) -> CaptainLogEntry {
     CaptainLogEntry {
         id: row.get(0),
@@ -1377,6 +1571,123 @@ mod tests {
         );
         db.remove_trade_watch(34).await.unwrap();
         assert!(db.trade_watchlist().await.unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn market_snapshots_activate_atomically_and_query_by_index() {
+        use eventually_market::{Order, OrderRange, Side, SnapshotCoverage, SnapshotOrder};
+        use eventually_mining::{CubicMetres, Isk};
+        let db = Storage::memory().await.unwrap();
+        db.configure_market_region(10, "Alpha", true).await.unwrap();
+        let coverage = SnapshotCoverage {
+            generation: 0,
+            region_id: 10,
+            observed_at: 100,
+            expires_at: Some(200),
+            expected_pages: 1,
+            received_pages: 1,
+            failed_pages: vec![],
+            order_count: 1,
+            complete: true,
+            consistent: true,
+            warning: None,
+        };
+        let first = SnapshotOrder {
+            region_id: 10,
+            type_id: 34,
+            unit_volume: CubicMetres(Decimal::ONE),
+            order: Order {
+                id: 1,
+                side: Side::Sell,
+                price: Isk(Decimal::TEN),
+                remaining: 5,
+                minimum: 1,
+                location_id: 600,
+                system_id: Some(300),
+                range: OrderRange::Station,
+                accessible: true,
+            },
+        };
+        let old_id = db
+            .activate_market_snapshot(&coverage, std::slice::from_ref(&first))
+            .await
+            .unwrap();
+        let mut next = coverage.clone();
+        next.observed_at = 150;
+        let mut second = first;
+        second.order.id = 2;
+        second.order.price = Isk(Decimal::from(12));
+        let new_id = db
+            .activate_market_snapshot(&next, std::slice::from_ref(&second))
+            .await
+            .unwrap();
+        assert_ne!(old_id, new_id);
+        let rows = db.market_orders(&[10], &[34], 10).await.unwrap();
+        assert_eq!(rows, vec![second.clone()]);
+        assert_eq!(db.market_coverage().await.unwrap()[0].generation, new_id);
+        assert_eq!(
+            db.market_regions().await.unwrap(),
+            vec![(10, "Alpha".into(), true)]
+        );
+        let mut failed = next;
+        failed.observed_at = 200;
+        failed.complete = false;
+        failed.failed_pages = vec![2];
+        db.store_market_snapshot(&failed, &[], true).await.unwrap();
+        assert_eq!(db.market_coverage().await.unwrap()[0].generation, new_id);
+        assert_eq!(
+            db.market_orders(&[10], &[34], 10).await.unwrap(),
+            vec![second]
+        );
+    }
+    #[tokio::test]
+    #[ignore = "diagnostic benchmark; run explicitly"]
+    async fn benchmark_market_snapshot_10k() {
+        use eventually_market::{Order, OrderRange, Side, SnapshotCoverage, SnapshotOrder};
+        use eventually_mining::{CubicMetres, Isk};
+        let db = Storage::memory().await.unwrap();
+        let rows = (0..10_000)
+            .map(|id| SnapshotOrder {
+                region_id: 10,
+                type_id: 34 + (id % 100),
+                unit_volume: CubicMetres(Decimal::ONE),
+                order: Order {
+                    id,
+                    side: if id % 2 == 0 { Side::Buy } else { Side::Sell },
+                    price: Isk(Decimal::from(100 + id % 50)),
+                    remaining: 100,
+                    minimum: 1,
+                    location_id: 600 + (id % 10),
+                    system_id: Some(300 + (id % 10)),
+                    range: OrderRange::Station,
+                    accessible: true,
+                },
+            })
+            .collect::<Vec<_>>();
+        let coverage = SnapshotCoverage {
+            generation: 0,
+            region_id: 10,
+            observed_at: 1,
+            expires_at: Some(2),
+            expected_pages: 1,
+            received_pages: 1,
+            failed_pages: vec![],
+            order_count: rows.len(),
+            complete: true,
+            consistent: true,
+            warning: None,
+        };
+        let start = std::time::Instant::now();
+        db.activate_market_snapshot(&coverage, &rows).await.unwrap();
+        let import = start.elapsed();
+        let start = std::time::Instant::now();
+        let found = db.market_orders(&[10], &[34], 1000).await.unwrap();
+        let query = start.elapsed();
+        println!(
+            "market-benchmark orders=10000 import_ms={} query_us={} matches={}",
+            import.as_millis(),
+            query.as_micros(),
+            found.len()
+        );
     }
     #[tokio::test]
     async fn activity_is_deduplicated_and_retained() {

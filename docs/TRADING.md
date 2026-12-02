@@ -1,5 +1,10 @@
 # Trading and economic intelligence
 
+M014 supersedes the selected-item-only discovery limitation with explicit,
+indexed regional generations and bounded multi-item discovery. See
+[MARKET_INTELLIGENCE.md](MARKET_INTELLIGENCE.md) for coverage, pruning,
+quantity breakpoints, routing, acquisition quotes, and MCP behavior.
+
 M006 provides deterministic immediate-execution, liquidity, opportunity, and
 trade-basket calculations. The engine is advisory: it never creates, modifies,
 or cancels an EVE market order and never automates hauling or waypoints.

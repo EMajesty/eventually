@@ -318,7 +318,7 @@ async fn headless_trade(config: &Config, args: Vec<String>) -> Result<()> {
             config.trading.sales_tax_percent,
             config.trading.broker_fee_percent
         ),
-        TradingCommand::Scan { .. } => println!(
+        TradingCommand::Scan { .. } | TradingCommand::Discover { .. } => println!(
             "A bounded scan requires selected origin/destination market data; use :trade scan in the TUI. No live prices were fabricated."
         ),
         _ => println!("This trading workflow is available in the interactive TUI."),

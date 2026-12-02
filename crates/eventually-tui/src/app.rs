@@ -674,6 +674,8 @@ impl App {
                         self.refresh_market(true);
                     }
                 }
+                Command::MarketIntel(args) => self.market_intelligence(args),
+                Command::Acquisition(args) => self.acquisition(args),
                 Command::Region(name) => self.select_region(name),
                 Command::Route(arguments) => self.lookup_route(arguments),
                 Command::Nearby{jumps,highsec}=>self.nearby(jumps,highsec),
@@ -1489,6 +1491,19 @@ impl App {
                 jumps,
                 ..
             } => self.trade_scan(budget, cargo, jumps),
+            TradingCommand::Discover {
+                budget,
+                cargo,
+                jumps,
+                highsec,
+                region,
+                group,
+            } => {
+                if region.is_some() || group.is_some() {
+                    self.state.status="Discovery region/group filters use configured snapshot coverage; unresolved names are not fetched per keystroke.".into();
+                }
+                self.trade_discover(budget, cargo, jumps, highsec)
+            }
             TradingCommand::Station => {
                 self.trading_view = "station".into();
                 self.trade_scan(None, None, None)
@@ -1546,6 +1561,87 @@ impl App {
                 }
             }
         }
+    }
+    fn market_intelligence(&mut self, args: Vec<String>) {
+        self.state.navigate(Page::Market);
+        self.trading_view = args.first().cloned().unwrap_or_else(|| "coverage".into());
+        let Some(storage) = self.mining_storage.clone() else {
+            self.state.error = Some("market storage unavailable".into());
+            return;
+        };
+        match args.first().map(String::as_str) {
+            Some("refresh") => {
+                let (Some(client),Some(region),Some(region_name),Some(db))=(self.esi.clone(),self.state.public.selected_region_id,self.state.public.selected_region.clone(),self.universe.clone()) else {self.state.error=Some("select a region and install the SDE before refreshing a snapshot".into());return};
+                let tx=self.trading_tx.clone();let limit=self.trading_config.maximum_snapshot_pages;let storage=storage.clone();
+                tokio::spawn(async move {let result=async {
+                    storage.configure_market_region(region,&region_name,true).await.map_err(|e|e.to_string())?;
+                    let pages=client.market_snapshot_pages(region,limit).await.map_err(|e|e.to_string())?;
+                    let mut raw:Vec<_>=pages.pages.iter().flat_map(|x|x.data.iter()).cloned().collect();
+                    raw.sort_by_key(|x|x.order_id);raw.dedup_by_key(|x|x.order_id);
+                    let ids:Vec<_>=raw.iter().map(|x|x.type_id).collect();let volumes=db.item_volumes(&ids).await.map_err(|e|e.to_string())?;
+                    let mut systems=std::collections::HashMap::new();for location in raw.iter().map(|x|x.location_id).collect::<std::collections::BTreeSet<_>>(){systems.insert(location,db.station_system(location).await.map_err(|e|e.to_string())?);}
+                    let orders=raw.into_iter().map(|x|eventually_market::SnapshotOrder{region_id:region,type_id:x.type_id,unit_volume:CubicMetres(eventually_mining::decimal(*volumes.get(&x.type_id).unwrap_or(&0.))),order:eventually_market::Order{id:x.order_id,side:if x.is_buy_order{eventually_market::Side::Buy}else{eventually_market::Side::Sell},price:eventually_mining::Isk(eventually_mining::decimal(x.price)),remaining:u64::try_from(x.volume_remain).unwrap_or_default(),minimum:u64::try_from(x.min_volume.max(1)).unwrap_or(1),location_id:x.location_id,system_id:systems.get(&x.location_id).copied().flatten(),range:parse_market_range(&x.range),accessible:systems.get(&x.location_id).is_some_and(Option::is_some)}}).collect::<Vec<_>>();
+                    let observed=pages.pages.first().map_or_else(eventually_storage::unix_now,|x|x.fetched_at);let expires=pages.pages.iter().map(|x|x.expires_at).min();
+                    let coverage=eventually_market::SnapshotCoverage{generation:0,region_id:region,observed_at:observed,expires_at:expires,expected_pages:pages.expected_pages,received_pages:pages.pages.len() as u32,failed_pages:pages.failed_pages.clone(),order_count:orders.len(),complete:!pages.bounded&&pages.failed_pages.is_empty(),consistent:pages.consistent,warning:(pages.bounded||!pages.consistent).then(||"bounded or mixed-cache generation; discovery treats coverage as partial".into())};
+                    let generation=storage.activate_market_snapshot(&coverage,&orders).await.map_err(|e|e.to_string())?;
+                    Ok::<_,String>(format!("Snapshot {generation}: region {region} · {} orders · {}/{} pages · complete {} · consistent {} · activated {}",orders.len(),coverage.received_pages,coverage.expected_pages,coverage.complete,coverage.consistent,coverage.complete&&coverage.consistent))}.await;let _=tx.send(result.map_or_else(TradingEvent::Error,TradingEvent::Detail)).await;});
+            }
+            Some("region") if args.get(1).map(String::as_str)==Some("remove") => self.state.error=Some("Removing scan scope does not delete data; region-name management is available after selecting a region.".into()),
+            _ => {let tx=self.trading_tx.clone();tokio::spawn(async move {let result=storage.market_coverage().await.map_err(|e|e.to_string()).map(|rows|if rows.is_empty(){"No indexed market snapshots. Select a region, then :market refresh <region>.".into()}else{rows.into_iter().map(|x|format!("Region {} · {} orders · {}/{} pages · complete {} · consistent {} · observed {}",x.region_id,x.order_count,x.received_pages,x.expected_pages,x.complete,x.consistent,x.observed_at)).collect::<Vec<_>>().join("\n")});let _=tx.send(result.map_or_else(TradingEvent::Error,TradingEvent::Detail)).await;});}
+        }
+    }
+    fn acquisition(&mut self, args: Vec<String>) {
+        self.state.navigate(Page::Market);
+        self.trading_view = "acquisition".into();
+        let (Some(storage), Some(type_id)) = (
+            self.mining_storage.clone(),
+            self.state.public.selected_item_id,
+        ) else {
+            self.state.error =
+                Some("acquisition quote requires an indexed snapshot and selected item".into());
+            return;
+        };
+        let quantity = args.iter().find_map(|x| x.parse::<u64>().ok()).unwrap_or(1);
+        let tx = self.trading_tx.clone();
+        tokio::spawn(async move {
+            let result=async{let rows=storage.market_orders(&[],&[type_id],100_000).await.map_err(|e|e.to_string())?;let q=eventually_market::acquisition_quote(&[(type_id,quantity)],&rows,false);Ok::<_,String>(format!("Acquisition quote · type {type_id} × {quantity}\nFilled {} · cost {} ISK · cargo {} m³\nLocations {} · complete {} · missing {:?}\nCached observations; orders may change.",q.lines.first().map_or(0,|x|x.filled),q.total_cost.0,q.cargo.0,q.lines.first().map_or(0,|x|x.locations.len()),q.complete,q.missing))}.await;
+            let _ = tx
+                .send(result.map_or_else(TradingEvent::Error, TradingEvent::Detail))
+                .await;
+        });
+    }
+    fn trade_discover(
+        &mut self,
+        budget: Option<u64>,
+        cargo: Option<u64>,
+        jumps: Option<u16>,
+        highsec: bool,
+    ) {
+        let (Some(storage), Some(db)) = (self.mining_storage.clone(), self.universe.clone()) else {
+            self.state.error =
+                Some("discovery requires indexed snapshots and installed SDE".into());
+            return;
+        };
+        if let Some(old) = self.trading_cancel.take() {
+            old.cancel()
+        }
+        let token = CancellationToken::new();
+        self.trading_cancel = Some(token.clone());
+        let tx = self.trading_tx.clone();
+        let cfg = self.trading_config.clone();
+        self.trading_view = "discovery".into();
+        self.state.status =
+            "multi-item market discovery running; navigation remains available".into();
+        tokio::spawn(async move {
+            let result=async{let coverage=storage.market_coverage().await.map_err(|e|e.to_string())?;let orders=storage.market_orders(&[],&[],cfg.maximum_snapshot_orders).await.map_err(|e|e.to_string())?;if orders.is_empty(){return Err("no active snapshots; run :market refresh after selecting each configured region".into())}if token.is_cancelled(){return Err("discovery cancelled".into())}
+            let systems=db.navigation_systems().await.map_err(|e|e.to_string())?.into_iter().map(|(s,stations)|NavSystem{id:s.id,name:s.name,constellation_id:s.constellation_id,region_id:s.region_id,security:s.security_status,npc_stations:stations});let connections=db.stargate_connections().await.map_err(|e|e.to_string())?.into_iter().map(|x|NavConnection{from:x.from_system_id,to:x.to_system_id});let graph=NavGraph::new(systems,connections).map_err(|e|e.to_string())?;
+            let mut routes=std::collections::HashMap::new();let locations:Vec<_>=orders.iter().filter_map(|x|x.order.system_id.map(|s|(x.order.location_id,s))).collect::<std::collections::BTreeSet<_>>().into_iter().collect();let constraints=NavConstraints{maximum_jumps:jumps.unwrap_or(cfg.maximum_jumps),highsec_only:highsec||cfg.highsec_only,..NavConstraints::default()};let observations=std::collections::HashMap::new();let mut evaluated=0;for &(from_location,from_system) in &locations{for &(to_location,to_system) in &locations{if evaluated>=cfg.maximum_route_evaluations{break}evaluated+=1;if let Ok(r)=graph.route(from_system,to_system,&constraints,NavStrategy::Shortest,&observations,RiskWeights::default()){let route_jumps=u16::try_from(r.jumps).unwrap_or(u16::MAX);routes.insert((from_location,to_location),eventually_market::RouteMetric{jumps:route_jumps,seconds:u64::from(route_jumps)*cfg.seconds_per_jump,allowed:true});}}}
+            let opportunities=eventually_market::discover(&orders,&coverage,&eventually_market::DiscoveryConstraints{capital:eventually_mining::Isk(eventually_mining::decimal(budget.unwrap_or(cfg.budget_isk as u64) as f64)),reserve:eventually_mining::Isk(eventually_mining::decimal(cfg.capital_reserve_isk)),cargo:CubicMetres(eventually_mining::decimal(cargo.unwrap_or(cfg.cargo_m3 as u64) as f64)),sales_tax:Percent(eventually_mining::decimal(cfg.sales_tax_percent)),hauling_per_jump:eventually_mining::Isk(eventually_mining::decimal(cfg.hauling_cost_per_jump)),minimum_profit:eventually_mining::Isk(eventually_mining::decimal(cfg.minimum_profit_isk)),max_candidates:cfg.maximum_scan_items,require_complete:true},|a,b|routes.get(&(a,b)).copied());
+            Ok::<_,String>(if opportunities.is_empty(){format!("No executable opportunities within constraints. {} orders, {} complete regions, {evaluated} routes evaluated.",orders.len(),coverage.iter().filter(|x|x.complete&&x.consistent).count())}else{format!("{} opportunities · {} orders · {evaluated} routes\n{}",opportunities.len(),orders.len(),opportunities.iter().take(20).map(|x|format!("type {} · {} units · {}→{} · {} jumps · net {} ISK · ROI {}%",x.type_id,x.quantity,x.acquisition_location_id,x.sale_location_id,x.route.jumps,x.net_profit.0,x.return_percent.0)).collect::<Vec<_>>().join("\n"))})}.await;
+            let _ = tx
+                .send(result.map_or_else(TradingEvent::Error, TradingEvent::Detail))
+                .await;
+        });
     }
     fn trade_scan(&mut self, budget: Option<u64>, cargo: Option<u64>, _jumps: Option<u16>) {
         let (Some(client), Some(region), Some(type_id), Some(name), Some(db)) = (
@@ -3745,6 +3841,18 @@ pub fn build_public_context(state: &AppState, max_bytes: usize) -> String {
         text.pop();
     }
     text
+}
+
+fn parse_market_range(value: &str) -> eventually_market::OrderRange {
+    match value {
+        "station" => eventually_market::OrderRange::Station,
+        "solarsystem" | "system" => eventually_market::OrderRange::System,
+        "region" => eventually_market::OrderRange::Region,
+        value => value.parse::<u16>().map_or(
+            eventually_market::OrderRange::Station,
+            eventually_market::OrderRange::Jumps,
+        ),
+    }
 }
 
 #[cfg(test)]

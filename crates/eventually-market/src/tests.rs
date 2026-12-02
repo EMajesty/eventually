@@ -43,6 +43,13 @@ fn minimum_access_and_location_are_conservative() {
     assert_eq!(execute(5, Side::Buy, &[x], ctx()).filled, 0);
 }
 #[test]
+fn sell_order_range_never_allows_remote_purchase() {
+    let mut x = order(1, Side::Sell, 10., 5);
+    x.location_id = 999;
+    x.range = OrderRange::Region;
+    assert_eq!(execute(5, Side::Sell, &[x], ctx()).filled, 0);
+}
+#[test]
 fn financial_reference() {
     let b = execute(10, Side::Sell, &[order(1, Side::Sell, 100., 10)], ctx());
     let s = execute(10, Side::Buy, &[order(2, Side::Buy, 150., 10)], ctx());
@@ -154,4 +161,151 @@ fn heuristic_matches_exhaustive_small_reference_case() {
         }
     }
     assert_eq!(heuristic.profit.0, exhaustive);
+}
+
+fn snapshot_order(
+    id: i64,
+    region: i64,
+    type_id: i64,
+    location: i64,
+    side: Side,
+    price: f64,
+    quantity: u64,
+) -> SnapshotOrder {
+    SnapshotOrder {
+        region_id: region,
+        type_id,
+        unit_volume: CubicMetres(decimal(1)),
+        order: Order {
+            id,
+            side,
+            price: Isk(decimal(price)),
+            remaining: quantity,
+            minimum: 1,
+            location_id: location,
+            system_id: Some(location + 1000),
+            range: OrderRange::Station,
+            accessible: true,
+        },
+    }
+}
+fn coverage(region: i64) -> SnapshotCoverage {
+    SnapshotCoverage {
+        generation: region,
+        region_id: region,
+        observed_at: 1,
+        expires_at: Some(2),
+        expected_pages: 1,
+        received_pages: 1,
+        failed_pages: vec![],
+        order_count: 2,
+        complete: true,
+        consistent: true,
+        warning: None,
+    }
+}
+#[test]
+fn cross_region_discovery_optimizes_at_depth_breakpoints() {
+    let orders = vec![
+        snapshot_order(1, 10, 34, 100, Side::Sell, 10., 5),
+        snapshot_order(2, 10, 34, 100, Side::Sell, 18., 5),
+        snapshot_order(3, 20, 34, 200, Side::Buy, 20., 6),
+        snapshot_order(4, 20, 34, 200, Side::Buy, 12., 10),
+    ];
+    let result = discover(
+        &orders,
+        &[coverage(10), coverage(20)],
+        &DiscoveryConstraints {
+            capital: Isk(decimal(1_000)),
+            reserve: Isk(decimal(0)),
+            cargo: CubicMetres(decimal(100)),
+            sales_tax: Percent(decimal(0)),
+            hauling_per_jump: Isk(decimal(0)),
+            minimum_profit: Isk(decimal(0)),
+            max_candidates: 10,
+            require_complete: true,
+        },
+        |from, to| {
+            (from == 100 && to == 200).then_some(RouteMetric {
+                jumps: 4,
+                seconds: 240,
+                allowed: true,
+            })
+        },
+    );
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].quantity, 6);
+    assert_eq!(result[0].net_profit.0, decimal(52));
+    assert_eq!(result[0].acquisition_region_id, 10);
+    assert_eq!(result[0].sale_region_id, 20);
+}
+#[test]
+fn discovery_rejects_hard_route_and_partial_coverage() {
+    let orders = vec![
+        snapshot_order(1, 10, 34, 100, Side::Sell, 10., 5),
+        snapshot_order(2, 20, 34, 200, Side::Buy, 20., 5),
+    ];
+    let mut partial = coverage(20);
+    partial.complete = false;
+    let constraints = DiscoveryConstraints {
+        capital: Isk(decimal(100)),
+        reserve: Isk(decimal(0)),
+        cargo: CubicMetres(decimal(10)),
+        sales_tax: Percent(decimal(0)),
+        hauling_per_jump: Isk(decimal(0)),
+        minimum_profit: Isk(decimal(1)),
+        max_candidates: 10,
+        require_complete: true,
+    };
+    assert!(
+        discover(
+            &orders,
+            &[coverage(10), partial.clone()],
+            &constraints,
+            |_, _| {
+                Some(RouteMetric {
+                    jumps: 1,
+                    seconds: 60,
+                    allowed: true,
+                })
+            }
+        )
+        .is_empty()
+    );
+    let mut permissive = constraints;
+    permissive.require_complete = false;
+    assert!(
+        discover(&orders, &[coverage(10), partial], &permissive, |_, _| {
+            Some(RouteMetric {
+                jumps: 1,
+                seconds: 60,
+                allowed: false,
+            })
+        })
+        .is_empty()
+    );
+}
+#[test]
+fn acquisition_quotes_multi_location_and_single_station() {
+    let orders = vec![
+        snapshot_order(1, 10, 34, 100, Side::Sell, 10., 4),
+        snapshot_order(2, 10, 34, 200, Side::Sell, 12., 10),
+        snapshot_order(3, 10, 35, 100, Side::Sell, 5., 10),
+        snapshot_order(4, 10, 35, 200, Side::Sell, 4., 10),
+    ];
+    let multi = acquisition_quote(&[(34, 6), (35, 2)], &orders, false);
+    assert!(multi.complete);
+    assert_eq!(multi.single_station, None);
+    assert_eq!(multi.total_cost.0, decimal(72));
+    let single = acquisition_quote(&[(34, 6), (35, 2)], &orders, true);
+    assert_eq!(single.single_station, Some(200));
+    assert_eq!(single.total_cost.0, decimal(80));
+}
+#[test]
+fn acquisition_reports_missing_without_fabricated_zero() {
+    let orders = vec![snapshot_order(1, 10, 34, 100, Side::Sell, 10., 2)];
+    let quote = acquisition_quote(&[(34, 5)], &orders, false);
+    assert!(!quote.complete);
+    assert_eq!(quote.missing, vec![(34, 3)]);
+    assert_eq!(quote.total_cost.0, decimal(20));
 }

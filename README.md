@@ -1,5 +1,9 @@
 # EVENTUALLY
 
+M014 adds explicit indexed regional market snapshots, multi-item discovery,
+quantity-aware cross-location arbitrage, shared acquisition quotes, and cached
+read-only market MCP tools. See [market intelligence](docs/MARKET_INTELLIGENCE.md).
+
 M013 adds offline ordinary-manufacturing intelligence: SDE blueprint lookup,
 multi-run requirements, explicit costs, inventory reservation, recursive
 dependencies, make/buy choices, and bounded scheduling. Open it with `Space y`

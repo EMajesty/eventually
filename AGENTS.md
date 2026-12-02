@@ -54,8 +54,9 @@ inspection, automated game input, credential capture, or secret logging.
   explicit. A regional indicative order is not station-local execution.
 - Mining calculations remain usable without AI; AI may explain bounded engine
   output but must not replace deterministic calculations.
-- eventually-market: deterministic order execution, trading finance, liquidity,
-  opportunity filtering, and route-compatible basket optimization. It owns no I/O.
+- eventually-market: deterministic order execution, trading finance, indexed
+  snapshot contracts, multi-location discovery, shared acquisition quotes,
+  liquidity, and route-compatible basket optimization. It owns no I/O.
 - eventually-navigation: deterministic graph validation, constrained routing,
   relative-risk components, nearby traversal, and multi-stop planning. It owns
   no I/O, application state, Ratatui types, or AI behavior.

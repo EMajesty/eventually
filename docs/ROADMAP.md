@@ -1,5 +1,10 @@
 # Roadmap
 
+M014 is the final major analytical expansion before release hardening. It adds
+shared indexed market snapshots, bounded cross-location discovery, acquisition
+quotes, and actual cached market MCP services. Release work should focus on
+live validation, UX completion, migration robustness, and packaging.
+
 M013 adds bounded ordinary manufacturing. Advanced industry activities,
 exhaustive optimization, and full private-sync editing remain future work.
 
@@ -16,7 +21,7 @@ Full Dogma simulation and a richer interactive editor remain future work.
 - M005: mining intelligence, operational planning, ledger analysis, and
   deterministic upgrade economics.
 - M006: market execution, liquidity, bounded trading scans, station analysis,
-  watchlists, and heuristic trade baskets (current).
+  watchlists, and heuristic trade baskets.
 - M007: navigation and geographical intelligence: local constrained routes,
   transparent relative-risk comparisons, multi-stop planning and explicit
   waypoint integration.
@@ -29,7 +34,9 @@ Full Dogma simulation and a richer interactive editor remain future work.
 - M010: historical observations, captain's log, career analytics and expanded
   read-only analytical MCP coverage.
 - M011: cross-activity optimization and operational planning.
-- M012: ship fitting intelligence and bounded simulation (current).
+- M012: ship fitting intelligence and bounded simulation.
+- M013: ordinary industry and manufacturing intelligence.
+- M014: shared market snapshots, discovery, arbitrage, and acquisition service (current).
 
 M001 through M011 are implemented to the coverage recorded in IMPLEMENTATION_STATUS.md. Later milestones must preserve the advisory-only
 boundary and must not automate gameplay or inspect client memory.

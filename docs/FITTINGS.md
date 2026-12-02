@@ -1,5 +1,9 @@
 # Ship fittings
 
+M014's acquisition service can quote hull/module lists across locations or at
+the cheapest single station with complete coverage. Missing prices and route
+coverage remain explicit and do not alter simulation results.
+
 Profiles are stored in application SQLite, separated by character and revisioned on each update. A profile records stable SDE type IDs, source provenance, optional EVE fitting ID, notes, assumptions, modules, charges, drones, cargo, and activation state. A saved EVE fitting is not the active ship fitting.
 
 EFT import requires `[Hull, Name]`, exact case-insensitive SDE names, quantities (`xN`), and optional comma-separated charges. Empty-slot markers are accepted. Unknown names produce line diagnostics and are never fuzzily substituted. Export is deterministic and Unicode-safe.

@@ -28,6 +28,13 @@ private subsets are `mission_summary`, `mission_objectives`, and
 `activity_sessions`, and `career_events`. Tools lacking an actual shared
 service are not advertised.
 
+M014 adds cached/local `market_coverage`, `market_quote`, `market_compare`,
+`market_discover`, `trade_scan`, `trade_basket`, `acquisition_quote`,
+`mining_rank`, and `manufacturing_candidates`. They read atomically activated
+snapshot generations and never refresh ESI or mutate orders from MCP. The
+isolated process currently evaluates co-located routes; full SDE route
+evaluation remains in the interactive application.
+
 M011 adds `activity_candidates`, `operation_plan`, `operation_compare`, and
 `operation_explain` through the deterministic planner, plus private,
 character-bound `operation_history`. Candidate and request objects are bounded

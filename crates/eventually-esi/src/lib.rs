@@ -73,6 +73,19 @@ pub struct Cached<T> {
     pub fetched_at: i64,
     pub expires_at: i64,
     pub etag: Option<String>,
+    /// Pagination metadata is present on network responses. Cached pages may
+    /// omit it, so snapshot acquisition must start with a forced page one.
+    pub total_pages: Option<u32>,
+    pub last_modified: Option<String>,
+}
+#[derive(Debug, Clone)]
+pub struct MarketPages {
+    pub expected_pages: u32,
+    pub requested_pages: u32,
+    pub pages: Vec<Cached<Vec<models::MarketOrder>>>,
+    pub failed_pages: Vec<u32>,
+    pub consistent: bool,
+    pub bounded: bool,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaypointMode {
@@ -296,6 +309,16 @@ impl EsiClient {
                 Ok(response) if response.status().is_success() => {
                     let expiry =
                         expiry_from_headers(response.headers(), now, self.config.default_ttl);
+                    let total_pages = response
+                        .headers()
+                        .get("x-pages")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.parse().ok());
+                    let last_modified = response
+                        .headers()
+                        .get(header::LAST_MODIFIED)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned);
                     let etag = response
                         .headers()
                         .get(header::ETAG)
@@ -312,7 +335,7 @@ impl EsiClient {
                         compatibility_date: self.config.compatibility_date.clone(),
                         last_error: None,
                     };
-                    let value = match decode(&entry, DataSource::Network) {
+                    let mut value = match decode(&entry, DataSource::Network) {
                         Ok(value) => value,
                         Err(error) => {
                             if let Some(previous) = &cached {
@@ -322,6 +345,8 @@ impl EsiClient {
                             return Err(error);
                         }
                     };
+                    value.total_pages = total_pages;
+                    value.last_modified = last_modified;
                     self.storage.put(&entry).await?;
                     return Ok(value);
                 }
@@ -412,6 +437,40 @@ impl EsiClient {
             }
         }
         Ok(pages)
+    }
+    /// Retrieves a bounded X-Pages generation. Page one is forced so its
+    /// authoritative page count and cache generation are observable.
+    pub async fn market_snapshot_pages(
+        &self,
+        region: i64,
+        max_pages: u32,
+    ) -> Result<MarketPages, EsiError> {
+        let first = self.market_orders(region, "all", 1, true).await?;
+        let expected = first.total_pages.unwrap_or(1).max(1);
+        let bound = expected.min(max_pages.max(1));
+        let generation = first.last_modified.clone();
+        let mut pages = vec![first];
+        let mut failed = Vec::new();
+        let mut consistent = true;
+        for page in 2..=bound {
+            match self.market_orders(region, "all", page, true).await {
+                Ok(value) => {
+                    if generation.is_some() && value.last_modified != generation {
+                        consistent = false;
+                    }
+                    pages.push(value);
+                }
+                Err(_) => failed.push(page),
+            }
+        }
+        Ok(MarketPages {
+            expected_pages: expected,
+            requested_pages: bound,
+            pages,
+            failed_pages: failed,
+            consistent,
+            bounded: bound < expected,
+        })
     }
     pub async fn market_orders_for_type(
         &self,
@@ -842,6 +901,8 @@ fn decode<T: DeserializeOwned>(
         fetched_at: entry.fetched_at,
         expires_at: entry.expires_at,
         etag: entry.etag.clone(),
+        total_pages: None,
+        last_modified: None,
     })
 }
 fn request_key(method: &Method, path: &str, body: Option<&[u8]>, sde: bool) -> String {

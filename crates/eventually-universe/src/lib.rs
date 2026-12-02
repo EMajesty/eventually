@@ -713,6 +713,38 @@ impl UniverseDb {
             published: r.get("published"),
         }))
     }
+    pub async fn station_system(&self, station_id: i64) -> Result<Option<i64>> {
+        Ok(
+            sqlx::query_scalar("SELECT system_id FROM stations WHERE id=?")
+                .bind(station_id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
+    pub async fn item_volumes(
+        &self,
+        type_ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, f64>> {
+        let ids: Vec<_> = type_ids.iter().copied().take(5_000).collect();
+        if ids.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let sql = format!(
+            "SELECT id,COALESCE(volume,0) FROM types WHERE id IN ({})",
+            vec!["?"; ids.len()].join(",")
+        );
+        let mut query = sqlx::query(&sql);
+        for id in ids {
+            query = query.bind(id)
+        }
+        Ok(query
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect())
+    }
     pub async fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
         let pattern = format!("%{}%", query.replace('%', "\\%").replace('_', "\\_"));
         let first = query

@@ -2,7 +2,10 @@
 use eventually_mining::{CubicMetres, Isk, Percent, Seconds};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use serde::{Deserialize, Serialize};
-use std::{cmp::Reverse, collections::HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, HashMap},
+};
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq)]
@@ -43,7 +46,7 @@ pub struct ExecutionContext {
     /// Distance from the seller to each buy order's solar system.
     pub distance: Option<fn(i64) -> Option<u16>>,
 }
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Execution {
     pub requested: u64,
     pub filled: u64,
@@ -60,14 +63,19 @@ pub fn execute(quantity: u64, taking: Side, orders: &[Order], ctx: ExecutionCont
     let eligible = |o: &&Order| {
         o.side == taking
             && o.accessible
-            && match o.range {
-                OrderRange::Station => o.location_id == ctx.station_id,
-                OrderRange::System => o.system_id == Some(ctx.system_id),
-                OrderRange::Jumps(n) => o
-                    .system_id
-                    .and_then(|id| ctx.distance.and_then(|f| f(id)))
-                    .is_some_and(|d| d <= n),
-                OrderRange::Region => true,
+            && match taking {
+                // Sell orders are collected at their listed location. `range` is a
+                // buy-order property and must never make a sell order remote.
+                Side::Sell => o.location_id == ctx.station_id,
+                Side::Buy => match o.range {
+                    OrderRange::Station => o.location_id == ctx.station_id,
+                    OrderRange::System => o.system_id == Some(ctx.system_id),
+                    OrderRange::Jumps(n) => o
+                        .system_id
+                        .and_then(|id| ctx.distance.and_then(|f| f(id)))
+                        .is_some_and(|d| d <= n),
+                    OrderRange::Region => true,
+                },
             }
     };
     let mut book: Vec<_> = orders.iter().filter(eligible).collect();
@@ -177,7 +185,7 @@ pub fn finance(
     })
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Candidate {
     pub type_id: i64,
     pub name: String,
@@ -216,7 +224,7 @@ pub fn filter_opportunities(items: Vec<Candidate>, c: Constraints) -> Vec<Candid
     out
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Basket {
     pub route_key: String,
     pub items: Vec<(i64, u64)>,
@@ -334,6 +342,333 @@ pub fn liquidity(days: &[HistoryDay], window: usize) -> Liquidity {
         volatility_percent: (mean > Decimal::ZERO).then(|| range / mean * Decimal::ONE_HUNDRED),
         active_days: days.iter().filter(|d| d.volume > 0).count(),
     }
+}
+
+/// Metadata for one atomically activated regional order-book generation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotCoverage {
+    pub generation: i64,
+    pub region_id: i64,
+    pub observed_at: i64,
+    pub expires_at: Option<i64>,
+    pub expected_pages: u32,
+    pub received_pages: u32,
+    pub failed_pages: Vec<u32>,
+    pub order_count: usize,
+    pub complete: bool,
+    pub consistent: bool,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotOrder {
+    pub region_id: i64,
+    pub type_id: i64,
+    pub unit_volume: CubicMetres,
+    pub order: Order,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteMetric {
+    pub jumps: u16,
+    pub seconds: u64,
+    pub allowed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoveryConstraints {
+    pub capital: Isk,
+    pub reserve: Isk,
+    pub cargo: CubicMetres,
+    pub sales_tax: Percent,
+    pub hauling_per_jump: Isk,
+    pub minimum_profit: Isk,
+    pub max_candidates: usize,
+    pub require_complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Opportunity {
+    pub type_id: i64,
+    pub acquisition_region_id: i64,
+    pub acquisition_location_id: i64,
+    pub sale_region_id: i64,
+    pub sale_location_id: i64,
+    pub quantity: u64,
+    pub acquisition: Execution,
+    pub sale: Execution,
+    pub cargo: CubicMetres,
+    pub route: RouteMetric,
+    pub net_profit: Isk,
+    pub return_percent: Percent,
+    pub complete: bool,
+    pub warnings: Vec<String>,
+}
+
+/// Discovers immediate, quantity-aware opportunities from activated snapshots.
+///
+/// Candidate pairs are pruned by positive top-of-book spread before execution.
+/// Quantity evaluation is exact at every order-depth/capital/cargo breakpoint for
+/// the supplied pair. Route lookup is bounded by the caller and missing routes
+/// are rejected rather than replaced with straight-line distance.
+pub fn discover<F>(
+    orders: &[SnapshotOrder],
+    coverage: &[SnapshotCoverage],
+    constraints: &DiscoveryConstraints,
+    mut route: F,
+) -> Vec<Opportunity>
+where
+    F: FnMut(i64, i64) -> Option<RouteMetric>,
+{
+    let complete_regions: BTreeSet<_> = coverage
+        .iter()
+        .filter(|x| x.complete && x.consistent)
+        .map(|x| x.region_id)
+        .collect();
+    let mut by_type: BTreeMap<i64, Vec<&SnapshotOrder>> = BTreeMap::new();
+    for order in orders.iter().filter(|x| x.order.accessible) {
+        by_type.entry(order.type_id).or_default().push(order);
+    }
+    let spendable = (constraints.capital.0 - constraints.reserve.0).max(Decimal::ZERO);
+    let mut found = Vec::new();
+    for (type_id, book) in by_type {
+        let mut sells: BTreeMap<(i64, i64), Vec<Order>> = BTreeMap::new();
+        let mut buys: BTreeMap<(i64, i64), Vec<Order>> = BTreeMap::new();
+        let unit_volume = book.first().map_or(Decimal::ZERO, |x| x.unit_volume.0);
+        for item in book {
+            let key = (item.region_id, item.order.location_id);
+            match item.order.side {
+                Side::Sell => sells.entry(key).or_default().push(item.order.clone()),
+                Side::Buy => buys.entry(key).or_default().push(item.order.clone()),
+            }
+        }
+        for (&(buy_region, buy_location), asks) in &sells {
+            let Some(best_ask) = asks.iter().map(|x| x.price.0).min() else {
+                continue;
+            };
+            for (&(sell_region, sell_location), bids) in &buys {
+                let Some(best_bid) = bids.iter().map(|x| x.price.0).max() else {
+                    continue;
+                };
+                if best_bid <= best_ask {
+                    continue;
+                }
+                let Some(route_metric) = route(buy_location, sell_location) else {
+                    continue;
+                };
+                if !route_metric.allowed {
+                    continue;
+                }
+                let buy_ctx = context_for(asks, buy_location);
+                let sale_ctx = context_for(bids, sell_location);
+                let by_capital = (spendable / best_ask).floor().to_u64().unwrap_or(0);
+                let by_cargo = if unit_volume > Decimal::ZERO {
+                    (constraints.cargo.0 / unit_volume)
+                        .floor()
+                        .to_u64()
+                        .unwrap_or(0)
+                } else {
+                    u64::MAX
+                };
+                let available = asks
+                    .iter()
+                    .map(|x| x.remaining)
+                    .sum::<u64>()
+                    .min(bids.iter().map(|x| x.remaining).sum::<u64>());
+                let max_quantity = available.min(by_capital).min(by_cargo);
+                if max_quantity == 0 {
+                    continue;
+                }
+                let mut breakpoints = BTreeSet::from([max_quantity]);
+                depth_breakpoints(asks, Side::Sell, max_quantity, &mut breakpoints);
+                depth_breakpoints(bids, Side::Buy, max_quantity, &mut breakpoints);
+                let mut best: Option<Opportunity> = None;
+                for quantity in breakpoints {
+                    let acquisition = execute(quantity, Side::Sell, asks, buy_ctx);
+                    let sale = execute(quantity, Side::Buy, bids, sale_ctx);
+                    if acquisition.filled != quantity || sale.filled != quantity {
+                        continue;
+                    }
+                    let tax = sale.gross.0 * constraints.sales_tax.0 / Decimal::ONE_HUNDRED;
+                    let hauling =
+                        constraints.hauling_per_jump.0 * Decimal::from(route_metric.jumps);
+                    let profit = sale.gross.0 - acquisition.gross.0 - tax - hauling;
+                    if profit < constraints.minimum_profit.0 {
+                        continue;
+                    }
+                    let complete = complete_regions.contains(&buy_region)
+                        && complete_regions.contains(&sell_region);
+                    if constraints.require_complete && !complete {
+                        continue;
+                    }
+                    let candidate = Opportunity {
+                        type_id,
+                        acquisition_region_id: buy_region,
+                        acquisition_location_id: buy_location,
+                        sale_region_id: sell_region,
+                        sale_location_id: sell_location,
+                        quantity,
+                        acquisition,
+                        sale,
+                        cargo: CubicMetres(unit_volume * Decimal::from(quantity)),
+                        route: route_metric,
+                        net_profit: Isk(profit),
+                        return_percent: Percent(
+                            profit / (best_ask * Decimal::from(quantity)) * Decimal::ONE_HUNDRED,
+                        ),
+                        complete,
+                        warnings: if complete {
+                            vec!["observed orders may change before execution".into()]
+                        } else {
+                            vec!["partial snapshot: opportunity is indicative only".into()]
+                        },
+                    };
+                    if best
+                        .as_ref()
+                        .is_none_or(|old| candidate.net_profit.0 > old.net_profit.0)
+                    {
+                        best = Some(candidate);
+                    }
+                }
+                if let Some(best) = best {
+                    found.push(best);
+                }
+            }
+        }
+    }
+    found.sort_by_key(|x| Reverse(x.net_profit.0));
+    found.truncate(constraints.max_candidates.max(1));
+    found
+}
+
+fn context_for(orders: &[Order], station_id: i64) -> ExecutionContext {
+    ExecutionContext {
+        station_id,
+        system_id: orders.iter().find_map(|x| x.system_id).unwrap_or_default(),
+        distance: None,
+    }
+}
+
+fn depth_breakpoints(orders: &[Order], taking: Side, maximum: u64, out: &mut BTreeSet<u64>) {
+    let mut sorted: Vec<_> = orders.iter().collect();
+    match taking {
+        Side::Sell => sorted.sort_by_key(|x| x.price.0),
+        Side::Buy => sorted.sort_by_key(|x| Reverse(x.price.0)),
+    }
+    let mut total = 0_u64;
+    for order in sorted {
+        total = total.saturating_add(order.remaining).min(maximum);
+        if total > 0 {
+            out.insert(total);
+        }
+        if total == maximum {
+            break;
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AcquisitionLine {
+    pub type_id: i64,
+    pub requested: u64,
+    pub filled: u64,
+    pub cost: Isk,
+    pub locations: Vec<(i64, u64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AcquisitionQuote {
+    pub lines: Vec<AcquisitionLine>,
+    pub total_cost: Isk,
+    pub cargo: CubicMetres,
+    pub complete: bool,
+    pub single_station: Option<i64>,
+    pub missing: Vec<(i64, u64)>,
+}
+
+/// Quotes a list from cached sell orders. Multi-location mode minimizes observed
+/// acquisition cost; single-station mode chooses the cheapest station that can
+/// fill every line and explicitly reports when none can.
+pub fn acquisition_quote(
+    requests: &[(i64, u64)],
+    orders: &[SnapshotOrder],
+    single_station: bool,
+) -> AcquisitionQuote {
+    let stations: BTreeSet<_> = orders
+        .iter()
+        .filter(|x| x.order.side == Side::Sell && x.order.accessible)
+        .map(|x| x.order.location_id)
+        .collect();
+    if single_station {
+        return stations
+            .into_iter()
+            .filter_map(|station| quote_at(requests, orders, Some(station)))
+            .min_by_key(|x| x.total_cost.0)
+            .unwrap_or_else(|| quote_at(requests, orders, None).expect("quote always exists"));
+    }
+    quote_at(requests, orders, None).expect("quote always exists")
+}
+
+fn quote_at(
+    requests: &[(i64, u64)],
+    orders: &[SnapshotOrder],
+    station: Option<i64>,
+) -> Option<AcquisitionQuote> {
+    let mut lines = Vec::new();
+    let mut total = Decimal::ZERO;
+    let mut cargo = Decimal::ZERO;
+    let mut missing = Vec::new();
+    for &(type_id, quantity) in requests {
+        let mut book: Vec<_> = orders
+            .iter()
+            .filter(|x| {
+                x.type_id == type_id
+                    && x.order.side == Side::Sell
+                    && x.order.accessible
+                    && station.is_none_or(|s| x.order.location_id == s)
+            })
+            .collect();
+        book.sort_by_key(|x| x.order.price.0);
+        let mut left = quantity;
+        let mut cost = Decimal::ZERO;
+        let mut locations: BTreeMap<i64, u64> = BTreeMap::new();
+        let volume = book.first().map_or(Decimal::ZERO, |x| x.unit_volume.0);
+        for x in book {
+            let take = left.min(x.order.remaining);
+            if take < x.order.minimum {
+                continue;
+            }
+            cost += x.order.price.0 * Decimal::from(take);
+            *locations.entry(x.order.location_id).or_default() += take;
+            left -= take;
+            if left == 0 {
+                break;
+            }
+        }
+        if station.is_some() && left > 0 {
+            return None;
+        }
+        if left > 0 {
+            missing.push((type_id, left));
+        }
+        total += cost;
+        cargo += volume * Decimal::from(quantity - left);
+        lines.push(AcquisitionLine {
+            type_id,
+            requested: quantity,
+            filled: quantity - left,
+            cost: Isk(cost),
+            locations: locations.into_iter().collect(),
+        });
+    }
+    Some(AcquisitionQuote {
+        lines,
+        total_cost: Isk(total),
+        cargo: CubicMetres(cargo),
+        complete: missing.is_empty(),
+        single_station: station,
+        missing,
+    })
 }
 
 #[cfg(test)]

@@ -1,5 +1,18 @@
 # Implementation status audit
 
+## M014 market intelligence
+
+| Area | Status | Evidence / limitation |
+|---|---|---|
+| Snapshot storage | Implemented | Atomic active generations, indexed orders, coverage/page/consistency metadata, previous generation retained on failure. |
+| ESI snapshot acquisition | Implemented | Explicit bounded X-Pages retrieval, cache-generation consistency checks, existing expiry/validator/retry/dedup scheduler. |
+| Multi-item discovery | Implemented | Cached multi-type books, depth-breakpoint quantity optimization, capital/cargo/tax/route constraints, cross-region domain coverage. |
+| Location access | Partial | NPC stations resolve through SDE; unresolved/player structures are conservatively excluded. Authorized structure discovery is incomplete. |
+| Basket optimization | Experimental | Route-compatible deterministic density heuristic; not globally optimal or a general multi-stop solver. |
+| Shared acquisition | Implemented | Multi-location and cheapest complete single-station quotes with explicit missing quantities. |
+| TUI / MCP | Implemented | Coverage/refresh/discovery/acquisition TUI paths and nine cached/local read-only tools. MCP intentionally performs no live refresh. |
+| Cross-engine adapters | Partial | Shared quote/discovery contracts are executable for mining/industry/fitting/planner callers; not every legacy screen has replaced its presentation path. |
+
 ## M013 industry
 
 | Area | Status | Evidence / limitation |
@@ -54,7 +67,7 @@ The presence of a command enum, domain type, or panel is not considered completi
 | Area | Status | Evidence and limitations |
 |---|---|---|
 | Codex advisor and mock backend | Partial | Real Codex is default, mock is explicit, JSONL parsing/cancellation/timeout covered. Persistent session schema and verified thread-resume invocation exist; full session-management TUI remains incomplete. Markdown is intentionally narrow. |
-| Local MCP tools | Experimental | Stdio initialization/discovery/calls, schemas, budgets, public SDE tools, cached navigation/intelligence, deterministic mining plan/upgrade services, and character-bound history/mission/goal tools work. Network-refreshing market scans, mining ranking, route comparison, and broader trading adapters remain unadvertised; real Codex MCP use is opt-in. |
+| Local MCP tools | Experimental | Stdio initialization/discovery/calls, schemas, budgets, deterministic engines, and cached M014 market discovery/acquisition tools work. MCP live market refresh remains intentionally unavailable; real Codex MCP use is opt-in. |
 | Historical analytics and captain's log | Partial | Character-partitioned deduplicated observations, conservative derived events, manual notes, restart-safe activity sessions, adaptive history page, headless reads, and bounded history MCP tools work. Detailed journal classification, asset/cost-basis accounting, interactive charts, and rich note editing remain incomplete. |
 | Operations planner | Experimental | Pure typed constraints, explicit feasibility, missing-value-aware scoring, Pareto marking, bounded sequencing, character-isolated saved-plan storage, adaptive workspace, headless analysis, and read-only MCP services work. Mining plans and supplied executable trades can be adapted without duplicating their math; automatic candidate assembly from every TUI workspace, full trade discovery, rich saved-plan management UI, and historically calibrated exploration income remain partial. |
 | Public ESI cache/scheduler | Partial | Persistent cache, stale fallback, conditional validation, retries, pagination helpers and deduplication exist. Endpoint-group rate budgeting and a general priority queue are not complete. |
@@ -62,7 +75,7 @@ The presence of a command enum, domain type, or panel is not considered completi
 | SDE lifecycle and static queries | Implemented | Explicit download/import, atomic replacement, offline search, graph, skills and industry records. Advanced item attribute curation and market-group browsing are partial. |
 | Dashboard | Partial | Server, character, ship, actual/planning location, wallet, route, mining-plan, scan count and freshness appear. Recent activity aggregation and collapsible panels remain limited. |
 | Mining | Experimental | Venture + Miner I/II deterministic baseline, ore ranking, session planning, processing comparison, ledger and upgrades exist. The model excludes mining critical successes, stochastic unit rounding, drones, implants, residue and unrestricted dogma effects; these exclusions are displayed. Candidate location text is not a live resource detector. |
-| Trading | Experimental | Quantity-aware execution, fees, liquidity, constrained route-compatible heuristic baskets and persistence exist. The ordinary scan currently finds same-station immediate spreads for a selected item; it is not a full cross-region arbitrage crawler. Broker/standing/facility values require explicit assumptions. |
+| Trading | Experimental | Quantity-aware execution, indexed snapshot coverage, multi-item/cross-region domain discovery, SDE routes, and route-compatible heuristic baskets exist. Player structures and exhaustive basket optimality remain unsupported; broker/standing/facility values require explicit assumptions. |
 | Navigation | Partial | Offline constrained routes, corrected security classes, activity history/risk, nearby discovery, multi-stop algorithms, bookmarks and confirmed waypoint writes exist. The TUI exposes route/nearby/bookmark workflows; avoidance-list and stop-list command UX is not fully exposed. Routes cover static stargates only. |
 | Fittings | Experimental | Revisioned character-partitioned profiles, exact EFT parsing/export, structural validation, bounded native resource simulation, decimal valuation primitives, adaptive workspace, saved-fit ESI models, and private read-only MCP listing/inspection exist. Interactive editing, complete SDE Dogma adaptation, station acquisition orchestration, and advanced combat/capacitor simulation remain partial; no active fit is inferred. |
 | Missions | Partial | M008 local records, briefings, objectives, SDE agents, readiness, and goals are functional and character-partitioned. Curated knowledge authoring, standings-aware eligibility, and richer editing remain incomplete. |
@@ -79,4 +92,4 @@ The presence of a command enum, domain type, or panel is not considered completi
 
 ## Known command and UI gaps
 
-The following documented ambitions remain partial: complete regional/cross-region trade scans, saved fitting/profile editors, detailed asset and wallet-history browsers, rich market-group navigation, navigation avoidance/stop editors, a unified cancellable operations history, clipboard integration, and finder providers for every persisted user object. Documentation should use the labels above until those paths are executable.
+The following documented ambitions remain partial: authorized structure market access, exhaustive multi-stop baskets, saved fitting/profile editors, detailed asset and wallet-history browsers, rich market-group navigation, navigation avoidance/stop editors, a unified cancellable operations history, clipboard integration, and finder providers for every persisted user object. Documentation should use the labels above until those paths are executable.

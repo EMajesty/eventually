@@ -1,5 +1,9 @@
 # Mining intelligence
 
+M014 provides the shared cached acquisition and sale-order service used for
+ore ranking and upgrade quotes. Resource availability remains manual; market
+coverage never implies live asteroid contents.
+
 M005 covers ordinary asteroid-ore economics and a verified Venture baseline.
 Static volumes, portions, material outputs, compression relationships, dogma,
 and requirements come from the installed official SDE. Reference prices and

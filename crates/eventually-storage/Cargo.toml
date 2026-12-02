@@ -10,6 +10,8 @@ eventually-progression = { path = "../eventually-progression" }
 eventually-history = { path = "../eventually-history" }
 eventually-planner = { path = "../eventually-planner" }
 eventually-fitting = { path = "../eventually-fitting" }
+eventually-market = { path = "../eventually-market" }
+eventually-mining = { path = "../eventually-mining" }
 serde.workspace = true
 rust_decimal.workspace = true
 serde_json.workspace = true

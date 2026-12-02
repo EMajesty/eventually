@@ -186,6 +186,15 @@ impl ToolServer {
                 "manufacturing_cost",
                 "manufacturing_profit",
                 "manufacturing_schedule",
+                "market_coverage",
+                "market_quote",
+                "market_compare",
+                "market_discover",
+                "trade_scan",
+                "trade_basket",
+                "acquisition_quote",
+                "mining_rank",
+                "manufacturing_candidates",
             ])
         }
         if self
@@ -316,6 +325,21 @@ impl ToolServer {
         if matches!(name, "mining_plan" | "mining_upgrades") {
             self.require(Capability::LocalAnalytics)?;
             return self.mining(name, args);
+        }
+        if matches!(
+            name,
+            "market_coverage"
+                | "market_quote"
+                | "market_compare"
+                | "market_discover"
+                | "trade_scan"
+                | "trade_basket"
+                | "acquisition_quote"
+                | "mining_rank"
+                | "manufacturing_candidates"
+        ) {
+            self.require(Capability::LocalAnalytics)?;
+            return self.market(name, args).await;
         }
         if matches!(
             name,
@@ -519,6 +543,229 @@ impl ToolServer {
         e.assumptions.push("ordinary manufacturing; modifiers default to neutral unless represented by the request".into());
         e.unsupported
             .push("job installation/delivery and market mutations".into());
+        Ok(e)
+    }
+    async fn market(&self, name: &str, args: Value) -> Result<Envelope, McpError> {
+        use eventually_market::{DiscoveryConstraints, RouteMetric};
+        let storage = self
+            .storage
+            .as_ref()
+            .ok_or_else(|| McpError::Unavailable("market snapshot storage unavailable".into()))?;
+        let coverage = storage.market_coverage().await.map_err(storage_error)?;
+        if name == "market_coverage" {
+            let mut e = env(
+                json!(coverage),
+                "atomically activated cached ESI market snapshots",
+            );
+            e.freshness = "per_snapshot";
+            e.completeness = "reported_per_region";
+            return Ok(e);
+        }
+        let type_ids: Vec<i64> = args
+            .get("type_ids")
+            .and_then(Value::as_array)
+            .map(|x| {
+                x.iter()
+                    .filter_map(Value::as_i64)
+                    .take(self.config.limits.max_search_results)
+                    .collect()
+            })
+            .unwrap_or_else(|| {
+                args.get("type_id")
+                    .and_then(Value::as_i64)
+                    .into_iter()
+                    .collect()
+            });
+        let regions: Vec<i64> = args
+            .get("region_ids")
+            .and_then(Value::as_array)
+            .map(|x| x.iter().filter_map(Value::as_i64).take(16).collect())
+            .unwrap_or_default();
+        let order_limit = args
+            .get("order_limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(100_000)
+            .clamp(1, 250_000) as usize;
+        let orders = storage
+            .market_orders(&regions, &type_ids, order_limit)
+            .await
+            .map_err(storage_error)?;
+        if orders.is_empty() {
+            return Err(McpError::Unavailable(
+                "no matching active snapshot; refresh the region explicitly in EVENTUALLY".into(),
+            ));
+        }
+        if matches!(name, "market_quote" | "acquisition_quote") {
+            let requests: Vec<(i64, u64)> =
+                if let Some(lines) = args.get("items").and_then(Value::as_array) {
+                    lines
+                        .iter()
+                        .filter_map(|x| {
+                            Some((x.get("type_id")?.as_i64()?, x.get("quantity")?.as_u64()?))
+                        })
+                        .take(self.config.limits.max_search_results)
+                        .collect()
+                } else {
+                    vec![(
+                        args.get("type_id")
+                            .and_then(Value::as_i64)
+                            .ok_or_else(|| McpError::Invalid("type_id is required".into()))?,
+                        args.get("quantity")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(1)
+                            .clamp(1, 1_000_000_000),
+                    )]
+                };
+            let quote = eventually_market::acquisition_quote(
+                &requests,
+                &orders,
+                args.get("single_station")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            );
+            let mut e = env(
+                json!(quote),
+                "active cached ESI snapshot + deterministic acquisition service",
+            );
+            e.completeness = if quote.complete {
+                "requested_quantities_filled"
+            } else {
+                "missing_quantities"
+            };
+            e.warnings
+                .push("observed orders may change; inaccessible structures are excluded".into());
+            return Ok(e);
+        }
+        if name == "market_compare" {
+            let mut rows: std::collections::BTreeMap<i64, (Option<Decimal>, Option<Decimal>)> =
+                std::collections::BTreeMap::new();
+            for x in &orders {
+                let pair = rows.entry(x.region_id).or_default();
+                match x.order.side {
+                    eventually_market::Side::Sell => {
+                        pair.0 = Some(pair.0.map_or(x.order.price.0, |p| p.min(x.order.price.0)))
+                    }
+                    eventually_market::Side::Buy => {
+                        pair.1 = Some(pair.1.map_or(x.order.price.0, |p| p.max(x.order.price.0)))
+                    }
+                }
+            }
+            return Ok(env(json!(rows), "active cached ESI snapshots"));
+        }
+        if name == "mining_rank" {
+            let mut rows:Vec<_>=orders.iter().filter(|x|x.order.side==eventually_market::Side::Buy&&x.unit_volume.0>Decimal::ZERO).map(|x|json!({"type_id":x.type_id,"region_id":x.region_id,"location_id":x.order.location_id,"isk_per_m3":x.order.price.0/x.unit_volume.0,"available":x.order.remaining})).collect();
+            rows.sort_by(|a, b| {
+                b["isk_per_m3"]
+                    .to_string()
+                    .cmp(&a["isk_per_m3"].to_string())
+            });
+            rows.truncate(self.config.limits.max_search_results);
+            let mut e = env(
+                json!(rows),
+                "active cached ESI snapshots + SDE volume supplied at import",
+            );
+            e.warnings
+                .push("availability of asteroid resources is not inferred".into());
+            return Ok(e);
+        }
+        let mut routes = std::collections::HashMap::new();
+        for from in &orders {
+            for to in &orders {
+                if let (Some(a), Some(b)) = (from.order.system_id, to.order.system_id) {
+                    if a == b {
+                        routes.insert(
+                            (from.order.location_id, to.order.location_id),
+                            RouteMetric {
+                                jumps: 0,
+                                seconds: 0,
+                                allowed: true,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        let opportunities = eventually_market::discover(
+            &orders,
+            &coverage,
+            &DiscoveryConstraints {
+                capital: eventually_mining::Isk(decimal_arg_default(
+                    &args,
+                    "capital_isk",
+                    100_000_000,
+                )?),
+                reserve: eventually_mining::Isk(decimal_arg_default(&args, "reserve_isk", 0)?),
+                cargo: eventually_mining::CubicMetres(decimal_arg_default(&args, "cargo_m3", 400)?),
+                sales_tax: eventually_mining::Percent(decimal_arg_default(
+                    &args,
+                    "sales_tax_percent",
+                    8,
+                )?),
+                hauling_per_jump: eventually_mining::Isk(decimal_arg_default(
+                    &args,
+                    "hauling_per_jump_isk",
+                    0,
+                )?),
+                minimum_profit: eventually_mining::Isk(decimal_arg_default(
+                    &args,
+                    "minimum_profit_isk",
+                    0,
+                )?),
+                max_candidates: self.config.limits.max_search_results,
+                require_complete: true,
+            },
+            |a, b| routes.get(&(a, b)).copied(),
+        );
+        if name == "trade_basket" {
+            let candidates: Vec<_> = opportunities
+                .iter()
+                .map(|x| eventually_market::Candidate {
+                    type_id: x.type_id,
+                    name: x.type_id.to_string(),
+                    route_key: format!(
+                        "{}:{}>{}:{}",
+                        x.acquisition_region_id,
+                        x.acquisition_location_id,
+                        x.sale_region_id,
+                        x.sale_location_id
+                    ),
+                    quantity: x.quantity,
+                    unit_volume: eventually_mining::CubicMetres(if x.quantity > 0 {
+                        x.cargo.0 / Decimal::from(x.quantity)
+                    } else {
+                        Decimal::ZERO
+                    }),
+                    buy_unit: x
+                        .acquisition
+                        .weighted_price
+                        .unwrap_or(eventually_mining::Isk(Decimal::ZERO)),
+                    sell_unit: x
+                        .sale
+                        .weighted_price
+                        .unwrap_or(eventually_mining::Isk(Decimal::ZERO)),
+                    net_profit: x.net_profit,
+                    required_capital: x.acquisition.gross,
+                    cargo: x.cargo,
+                    jumps: x.route.jumps,
+                    complete: x.complete,
+                })
+                .collect();
+            return Ok(env(
+                json!(eventually_market::optimize_basket(
+                    &candidates,
+                    eventually_mining::Isk(decimal_arg_default(&args, "capital_isk", 100_000_000)?),
+                    eventually_mining::CubicMetres(decimal_arg_default(&args, "cargo_m3", 400)?)
+                )),
+                "cached snapshot discovery + route-compatible basket heuristic",
+            ));
+        }
+        let mut e = env(
+            json!(opportunities),
+            "active cached ESI snapshots + deterministic market execution",
+        );
+        e.warnings.push("only same-system routes are evaluated by the isolated MCP process; use the TUI for full local-graph routing".into());
+        e.unsupported
+            .push("live refresh and market mutations".into());
         Ok(e)
     }
     fn require(&self, c: Capability) -> Result<(), McpError> {
@@ -956,6 +1203,13 @@ fn decimal_arg(v: &Value, key: &str) -> Result<Decimal, McpError> {
         )))
     }
 }
+fn decimal_arg_default(v: &Value, key: &str, default: i64) -> Result<Decimal, McpError> {
+    if v.get(key).is_none() {
+        Ok(Decimal::from(default))
+    } else {
+        decimal_arg(v, key)
+    }
+}
 fn universe_error(e: eventually_universe::Error) -> McpError {
     McpError::Unavailable(e.to_string())
 }
@@ -992,6 +1246,22 @@ fn tool_schema(name: &str) -> Value {
         }
         "manufacturing_schedule" => {
             json!({"recipe":{"type":"object"},"jobs":{"type":"array"},"slots":{"type":"integer","minimum":1},"deadline_seconds":{"type":"integer"}})
+        }
+        "market_quote" => {
+            json!({"type_id":{"type":"integer","minimum":1},"quantity":{"type":"integer","minimum":1},"region_ids":{"type":"array","items":{"type":"integer"}},"single_station":{"type":"boolean"}})
+        }
+        "acquisition_quote" => {
+            json!({"items":{"type":"array","items":{"type":"object"}},"region_ids":{"type":"array","items":{"type":"integer"}},"single_station":{"type":"boolean"}})
+        }
+        "market_compare" => {
+            json!({"type_id":{"type":"integer","minimum":1},"region_ids":{"type":"array","items":{"type":"integer"}}})
+        }
+        "market_discover"
+        | "trade_scan"
+        | "trade_basket"
+        | "mining_rank"
+        | "manufacturing_candidates" => {
+            json!({"type_ids":{"type":"array","items":{"type":"integer"}},"region_ids":{"type":"array","items":{"type":"integer"}},"capital_isk":{"type":["number","string"]},"reserve_isk":{"type":["number","string"]},"cargo_m3":{"type":["number","string"]},"sales_tax_percent":{"type":["number","string"]},"minimum_profit_isk":{"type":["number","string"]},"order_limit":{"type":"integer","minimum":1}})
         }
         "nearby_systems" => {
             json!({"origin_id":{"type":"integer"},"jumps":{"type":"integer","minimum":1,"maximum":20}})
@@ -1259,5 +1529,54 @@ mod tests {
             "deterministic cross-activity planner over supplied engine results"
         );
         assert!(result.data["expected_net_isk"].is_null());
+    }
+    #[tokio::test]
+    async fn cached_market_tools_are_executable_and_never_refresh_network() {
+        use eventually_market::{Order, OrderRange, Side, SnapshotCoverage, SnapshotOrder};
+        let storage = Storage::memory().await.unwrap();
+        let coverage = SnapshotCoverage {
+            generation: 0,
+            region_id: 10,
+            observed_at: 1,
+            expires_at: Some(2),
+            expected_pages: 1,
+            received_pages: 1,
+            failed_pages: vec![],
+            order_count: 1,
+            complete: true,
+            consistent: true,
+            warning: None,
+        };
+        let order = SnapshotOrder {
+            region_id: 10,
+            type_id: 34,
+            unit_volume: CubicMetres(Decimal::ONE),
+            order: Order {
+                id: 1,
+                side: Side::Sell,
+                price: Isk(Decimal::TEN),
+                remaining: 10,
+                minimum: 1,
+                location_id: 600,
+                system_id: Some(300),
+                range: OrderRange::Station,
+                accessible: true,
+            },
+        };
+        storage
+            .activate_market_snapshot(&coverage, &[order])
+            .await
+            .unwrap();
+        let server = ToolServer::new(None, Some(storage), ServerConfig::default());
+        assert!(server.tool_names().contains(&"market_quote"));
+        let quote = server
+            .call("market_quote", json!({"type_id":34,"quantity":5}))
+            .await
+            .unwrap();
+        assert_eq!(quote.data["total_cost"], json!("50"));
+        assert_eq!(
+            quote.source,
+            "active cached ESI snapshot + deterministic acquisition service"
+        );
     }
 }

@@ -980,6 +980,7 @@ dependencies = [
  "eventually-fitting",
  "eventually-history",
  "eventually-industry",
+ "eventually-market",
  "eventually-mining",
  "eventually-navigation",
  "eventually-planner",
@@ -1035,6 +1036,8 @@ version = "0.1.0"
 dependencies = [
  "eventually-fitting",
  "eventually-history",
+ "eventually-market",
+ "eventually-mining",
  "eventually-planner",
  "eventually-progression",
  "rust_decimal",

@@ -1,5 +1,10 @@
 # Industry and manufacturing
 
+M014 supplies shared quantity-aware material acquisition and product-sale
+quotes from indexed snapshot generations. Owned materials retain opportunity
+cost, and incomplete material/product coverage prevents a complete profit
+claim.
+
 M013 implements a deterministic **ordinary manufacturing** subset. Installed official SDE recipes can be searched with `Space y`, `:industry blueprint <name>`, or `eventually industry blueprint <name> --runs N`. Stable type IDs, output batch sizes, base materials, and base activity time are preserved. Reverse product lookup supports multiple recipes.
 
 Research, copying, invention, reactions, and structure-specific effects remain unsupported rather than estimated.

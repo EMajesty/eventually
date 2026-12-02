@@ -105,7 +105,9 @@ without the TUI, network, storage, or AI.
 
 eventually-market is the pure trading domain layer. It reuses M005 decimal unit
 types and owns quantity-aware two-sided execution, fee-aware finance, liquidity
-statistics, opportunity constraints, and route-compatible basket heuristics.
+statistics, snapshot coverage contracts, multi-location discovery, shared
+acquisition quotes, and route-compatible basket heuristics. SQLite activates
+one complete generation per region transactionally; ESI and TUI are adapters.
 It has no HTTP, SQLite, application-state, AI, or Ratatui dependency.
 
 eventually-auth owns discovery, PKCE/state generation, the one-shot loopback

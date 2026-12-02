@@ -30,6 +30,8 @@ pub enum Command {
     System(Option<String>),
     Intel(Option<String>),
     Market(Option<String>),
+    MarketIntel(Vec<String>),
+    Acquisition(Vec<String>),
     Region(String),
     Route(Vec<String>),
     Refresh(Option<String>),
@@ -124,6 +126,14 @@ pub enum TradingCommand {
         jumps: Option<u16>,
         highsec: bool,
     },
+    Discover {
+        budget: Option<u64>,
+        cargo: Option<u64>,
+        jumps: Option<u16>,
+        highsec: bool,
+        region: Option<String>,
+        group: Option<String>,
+    },
     Station,
     Basket,
     Inspect,
@@ -189,12 +199,18 @@ impl CommandRegistry {
             "help" => Command::Help(args.get(1).cloned()),
             "dashboard" => Command::Navigate(Page::Dashboard),
             "market" => {
-                if args.len() > 1 {
+                if matches!(
+                    args.get(1).map(String::as_str),
+                    Some("coverage" | "regions" | "region" | "refresh" | "quote" | "compare")
+                ) {
+                    Command::MarketIntel(args[1..].to_vec())
+                } else if args.len() > 1 {
                     Command::Market(Some(rest()))
                 } else {
                     Command::Navigate(Page::Market)
                 }
             }
+            "acquire" => Command::Acquisition(args.get(1..).unwrap_or_default().to_vec()),
             "mining" => Command::Navigate(Page::Mining),
             "industry" => {
                 if args.len() > 1 {
@@ -642,11 +658,12 @@ fn parse_trade(args: &[String]) -> Result<TradingCommand, CommandError> {
     };
     let command = match action {
         "scan" => { let(mut budget,mut cargo,mut jumps,mut highsec)=(None,None,None,false); let mut i=1; while i<args.len(){match args[i].as_str(){"--budget"=>{i+=1;budget=Some(parse_amount(args.get(i).ok_or_else(||CommandError::Invalid("--budget requires a value".into()))?)?);},"--cargo"=>{i+=1;cargo=Some(parse_amount(args.get(i).ok_or_else(||CommandError::Invalid("--cargo requires a value".into()))?)?);},"--jumps"=>{i+=1;jumps=Some(args.get(i).ok_or_else(||CommandError::Invalid("--jumps requires a value".into()))?.parse().map_err(|_|CommandError::Invalid("invalid jump count".into()))?);},"--highsec"=>highsec=true,x=>return Err(CommandError::Invalid(format!("unknown trade scan option '{x}'")))} i+=1;} TradingCommand::Scan{budget,cargo,jumps,highsec} },
+        "discover" => {let(mut budget,mut cargo,mut jumps,mut highsec,mut region,mut group)=(None,None,None,false,None,None);let mut i=1;while i<args.len(){match args[i].as_str(){"--budget"=>{i+=1;budget=Some(parse_amount(args.get(i).ok_or_else(||CommandError::Invalid("--budget requires a value".into()))?)?);},"--cargo"=>{i+=1;cargo=Some(parse_amount(args.get(i).ok_or_else(||CommandError::Invalid("--cargo requires a value".into()))?)?);},"--jumps"=>{i+=1;jumps=Some(args.get(i).ok_or_else(||CommandError::Invalid("--jumps requires a value".into()))?.parse().map_err(|_|CommandError::Invalid("invalid jump count".into()))?);},"--highsec"=>highsec=true,"--region"=>{i+=1;region=Some(args.get(i).ok_or_else(||CommandError::Invalid("--region requires a value".into()))?.clone())},"--group"=>{i+=1;group=Some(args.get(i).ok_or_else(||CommandError::Invalid("--group requires a value".into()))?.clone())},x=>return Err(CommandError::Invalid(format!("unknown trade discover option '{x}'")))}i+=1;}TradingCommand::Discover{budget,cargo,jumps,highsec,region,group}},
         "station"=>TradingCommand::Station,"basket"=>TradingCommand::Basket,"inspect"=>TradingCommand::Inspect,
         "history"=>TradingCommand::History(args.get(1..).unwrap_or_default().join(" ")).filter_history()?,
         "orders"=>TradingCommand::Orders,"watch"=>match args.get(1).map(String::as_str){None=>TradingCommand::Watch,Some("add")=>TradingCommand::WatchAdd(args.get(2..).unwrap_or_default().join(" ")),Some("remove")=>TradingCommand::WatchRemove(args.get(2..).unwrap_or_default().join(" ")), _=>return Err(CommandError::Invalid("trade watch expects add/remove <item>".into()))},
         "refresh"=>TradingCommand::Refresh,"cancel"=>TradingCommand::Cancel,"config"=>TradingCommand::Config,
-        _=>return Err(CommandError::Invalid("trade expects scan, station, basket, inspect, history, orders, watch, refresh, cancel, or config".into()))
+        _=>return Err(CommandError::Invalid("trade expects scan, discover, station, basket, inspect, history, orders, watch, refresh, cancel, or config".into()))
     };
     command.filter_history()
 }
@@ -900,6 +917,26 @@ mod tests {
         );
         assert!(r.parse(":trade scan --budget 5mb").is_err());
         assert!(r.parse(":trade watch add").is_err());
+        assert!(matches!(
+            r.parse(":trade discover --budget 10m --cargo 400 --jumps 8 --highsec")
+                .unwrap()
+                .command,
+            Command::Trade(TradingCommand::Discover {
+                budget: Some(10_000_000),
+                cargo: Some(400),
+                jumps: Some(8),
+                highsec: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            r.parse(":market coverage").unwrap().command,
+            Command::MarketIntel(_)
+        ));
+        assert!(matches!(
+            r.parse(":acquire quote 100").unwrap().command,
+            Command::Acquisition(_)
+        ));
     }
     #[test]
     fn navigation_commands_require_explicit_waypoint_confirmation() {

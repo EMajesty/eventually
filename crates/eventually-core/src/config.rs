@@ -204,6 +204,13 @@ pub struct TradingSettings {
     pub broker_fee_percent: f64,
     pub hauling_cost_per_jump: f64,
     pub seconds_per_jump: u64,
+    pub configured_regions: Vec<i64>,
+    pub maximum_snapshot_pages: u32,
+    pub maximum_retained_snapshots: usize,
+    pub maximum_snapshot_orders: usize,
+    pub maximum_route_evaluations: usize,
+    pub maximum_scan_seconds: u64,
+    pub snapshot_freshness_seconds: u64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -261,6 +268,13 @@ impl Default for TradingSettings {
             broker_fee_percent: 3.,
             hauling_cost_per_jump: 0.,
             seconds_per_jump: 60,
+            configured_regions: vec![],
+            maximum_snapshot_pages: 32,
+            maximum_retained_snapshots: 3,
+            maximum_snapshot_orders: 500_000,
+            maximum_route_evaluations: 2_000,
+            maximum_scan_seconds: 30,
+            snapshot_freshness_seconds: 900,
         }
     }
 }
@@ -515,6 +529,11 @@ impl Config {
         if self.trading.budget_isk <= 0.0
             || self.trading.cargo_m3 <= 0.0
             || self.trading.maximum_scan_items == 0
+            || self.trading.maximum_snapshot_pages == 0
+            || self.trading.maximum_retained_snapshots == 0
+            || self.trading.maximum_snapshot_orders == 0
+            || self.trading.maximum_route_evaluations == 0
+            || self.trading.maximum_scan_seconds == 0
             || !(0.0..=100.0).contains(&self.trading.sales_tax_percent)
             || !(0.0..=100.0).contains(&self.trading.broker_fee_percent)
         {

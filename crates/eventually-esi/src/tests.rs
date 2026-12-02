@@ -161,6 +161,29 @@ async fn pagination_stops_on_empty_page() {
 }
 
 #[tokio::test]
+async fn snapshot_uses_x_pages_and_detects_cache_generation_change() {
+    let body = r#"[{"order_id":1,"type_id":34,"location_id":1,"is_buy_order":false,"price":2.0,"volume_remain":3,"volume_total":3}]"#;
+    let response = |modified: &str| {
+        Box::leak(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Pages: 2\r\nLast-Modified: {modified}\r\nExpires: Wed, 21 Oct 2099 07:28:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).into_boxed_str())
+    };
+    let (base, count) = server(vec![
+        response("Wed, 01 Jan 2025 00:00:00 GMT"),
+        response("Thu, 02 Jan 2025 00:00:00 GMT"),
+    ])
+    .await;
+    let snapshot = client(base)
+        .await
+        .market_snapshot_pages(1, 10)
+        .await
+        .unwrap();
+    assert_eq!(snapshot.expected_pages, 2);
+    assert_eq!(snapshot.pages.len(), 2);
+    assert!(!snapshot.consistent);
+    assert!(!snapshot.bounded);
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn waypoint_write_uses_exact_parameters_and_is_not_retried() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
