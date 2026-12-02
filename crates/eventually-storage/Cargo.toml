@@ -7,7 +7,9 @@ rust-version.workspace = true
 
 [dependencies]
 eventually-progression = { path = "../eventually-progression" }
+eventually-history = { path = "../eventually-history" }
 serde.workspace = true
+rust_decimal.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true

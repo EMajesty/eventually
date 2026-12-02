@@ -499,13 +499,13 @@ pub fn risk(system: &System, observation: Option<&Observation>, w: RiskWeights) 
 fn security_penalty(security: f64) -> f64 {
     (0.45 - security).max(0.)
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecurityDistribution {
     pub high: u32,
     pub low: u32,
     pub null: u32,
 }
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Route {
     pub systems: Vec<SystemId>,
     pub jumps: usize,

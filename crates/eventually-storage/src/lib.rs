@@ -1,7 +1,12 @@
+use eventually_history::{
+    ActivityKind, ActivitySession, CareerEvent, EventCategory, Observation, ObservationKind,
+    SessionState,
+};
 use eventually_progression::{
     Goal, GoalStatus, GoalTarget, MissionObjective, MissionRecord, MissionStatus, Provenance,
     SourceRef,
 };
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool, sqlite::SqlitePoolOptions};
 use std::{
@@ -58,7 +63,7 @@ impl CacheEntry {
 pub struct Storage {
     pool: SqlitePool,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MiningLedgerRow {
     pub character_id: i64,
     pub date: String,
@@ -73,7 +78,7 @@ pub struct StoredMiningSession {
     pub started_at: i64,
     pub stopped_at: Option<i64>,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActivityObservation {
     pub system_id: i64,
     pub source_timestamp: i64,
@@ -103,8 +108,165 @@ pub struct AiMessage {
     pub content: String,
     pub created_at: i64,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptainLogEntry {
+    pub id: i64,
+    pub character_id: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub category: String,
+    pub title: String,
+    pub body: String,
+    pub entity_kind: Option<String>,
+    pub entity_id: Option<i64>,
+}
 
 impl Storage {
+    pub async fn record_observation(
+        &self,
+        observation: &Observation,
+    ) -> Result<bool, StorageError> {
+        let kind = observation_kind(observation.kind);
+        let previous = sqlx::query("SELECT character_id,kind,entity_id,source_key,source_timestamp,retrieved_at,completeness,value FROM historical_observations WHERE character_id IS ? AND kind=? AND entity_id IS ? AND source_key=? ORDER BY source_timestamp DESC,id DESC LIMIT 1")
+            .bind(observation.character_id).bind(kind).bind(observation.entity_id).bind(&observation.source_key).fetch_optional(&self.pool).await?
+            .map(observation_from_row);
+        let mut tx = self.pool.begin().await?;
+        let inserted = sqlx::query("INSERT OR IGNORE INTO historical_observations(character_id,kind,entity_id,source_key,source_timestamp,retrieved_at,completeness,value) VALUES(?,?,?,?,?,?,?,?)")
+            .bind(observation.character_id).bind(kind).bind(observation.entity_id).bind(&observation.source_key).bind(observation.source_timestamp).bind(observation.retrieved_at).bind(&observation.completeness).bind(&observation.value).execute(&mut *tx).await?.rows_affected()!=0;
+        if inserted
+            && let Some(previous) = previous
+            && let Some(event) = eventually_history::derive_change(&previous, observation)
+        {
+            let key = format!(
+                "observation:{kind}:{}:{}:{}",
+                observation.character_id.unwrap_or_default(),
+                observation.source_timestamp,
+                observation.value
+            );
+            sqlx::query("INSERT OR IGNORE INTO career_events(character_id,dedupe_key,category,occurred_at,title,detail,entity_id,observed) VALUES(?,?,?,?,?,?,?,1)")
+                .bind(observation.character_id).bind(key).bind(event_category(event.category)).bind(event.occurred_at).bind(event.title).bind(event.detail).bind(event.entity_id).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(inserted)
+    }
+    pub async fn observations(
+        &self,
+        character_id: Option<i64>,
+        kind: Option<ObservationKind>,
+        since: i64,
+        limit: usize,
+    ) -> Result<Vec<Observation>, StorageError> {
+        let rows=sqlx::query("SELECT character_id,kind,entity_id,source_key,source_timestamp,retrieved_at,completeness,value FROM historical_observations WHERE character_id IS ? AND (? IS NULL OR kind=?) AND source_timestamp>=? ORDER BY source_timestamp DESC,id DESC LIMIT ?")
+            .bind(character_id).bind(kind.map(observation_kind)).bind(kind.map(observation_kind)).bind(since).bind(limit.min(1000) as i64).fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(observation_from_row).collect())
+    }
+    pub async fn career_events(
+        &self,
+        character_id: Option<i64>,
+        since: i64,
+        limit: usize,
+    ) -> Result<Vec<CareerEvent>, StorageError> {
+        Ok(sqlx::query("SELECT category,occurred_at,title,detail,entity_id,observed FROM career_events WHERE character_id IS ? AND occurred_at>=? ORDER BY occurred_at DESC,id DESC LIMIT ?").bind(character_id).bind(since).bind(limit.min(1000) as i64).fetch_all(&self.pool).await?.into_iter().map(|r|CareerEvent{category:parse_event_category(r.get::<String,_>(0).as_str()),occurred_at:r.get(1),title:r.get(2),detail:r.get(3),entity_id:r.get(4),observed:r.get(5)}).collect())
+    }
+    pub async fn add_career_event(
+        &self,
+        character_id: Option<i64>,
+        dedupe_key: &str,
+        event: &CareerEvent,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query("INSERT OR IGNORE INTO career_events(character_id,dedupe_key,category,occurred_at,title,detail,entity_id,observed) VALUES(?,?,?,?,?,?,?,?)").bind(character_id).bind(dedupe_key).bind(event_category(event.category)).bind(event.occurred_at).bind(&event.title).bind(&event.detail).bind(event.entity_id).bind(event.observed).execute(&self.pool).await?.rows_affected()!=0)
+    }
+    pub async fn add_log_entry(
+        &self,
+        character_id: i64,
+        category: &str,
+        title: &str,
+        body: &str,
+        entity_kind: Option<&str>,
+        entity_id: Option<i64>,
+    ) -> Result<i64, StorageError> {
+        let now = unix_now();
+        Ok(sqlx::query("INSERT INTO captain_log_entries(character_id,created_at,updated_at,category,title,body,entity_kind,entity_id) VALUES(?,?,?,?,?,?,?,?)").bind(character_id).bind(now).bind(now).bind(category).bind(title).bind(body).bind(entity_kind).bind(entity_id).execute(&self.pool).await?.last_insert_rowid())
+    }
+    pub async fn log_entries(
+        &self,
+        character_id: i64,
+        query: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<CaptainLogEntry>, StorageError> {
+        let pattern = query.map(|q| format!("%{q}%"));
+        Ok(sqlx::query("SELECT id,character_id,created_at,updated_at,category,title,body,entity_kind,entity_id FROM captain_log_entries WHERE character_id=? AND (? IS NULL OR title LIKE ? OR body LIKE ?) ORDER BY created_at DESC,id DESC LIMIT ?").bind(character_id).bind(&pattern).bind(&pattern).bind(&pattern).bind(limit.min(1000) as i64).fetch_all(&self.pool).await?.into_iter().map(log_from_row).collect())
+    }
+    pub async fn update_log_entry(
+        &self,
+        id: i64,
+        character_id: i64,
+        title: &str,
+        body: &str,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query("UPDATE captain_log_entries SET title=?,body=?,updated_at=? WHERE id=? AND character_id=?").bind(title).bind(body).bind(unix_now()).bind(id).bind(character_id).execute(&self.pool).await?.rows_affected()!=0)
+    }
+    pub async fn delete_log_entry(&self, id: i64, character_id: i64) -> Result<bool, StorageError> {
+        Ok(
+            sqlx::query("DELETE FROM captain_log_entries WHERE id=? AND character_id=?")
+                .bind(id)
+                .bind(character_id)
+                .execute(&self.pool)
+                .await?
+                .rows_affected()
+                != 0,
+        )
+    }
+    pub async fn start_activity_session(
+        &self,
+        character_id: i64,
+        kind: ActivityKind,
+        label: &str,
+        started_at: i64,
+        start_system_id: Option<i64>,
+        start_wallet: Option<Decimal>,
+    ) -> Result<i64, StorageError> {
+        Ok(sqlx::query("INSERT INTO activity_sessions(character_id,kind,label,started_at,state,start_system_id,start_wallet) VALUES(?,?,?,?,?,?,?)").bind(character_id).bind(activity_kind(kind)).bind(label).bind(started_at).bind("running").bind(start_system_id).bind(start_wallet.map(|x|x.to_string())).execute(&self.pool).await?.last_insert_rowid())
+    }
+    pub async fn pause_activity_session(
+        &self,
+        character_id: i64,
+        at: i64,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query("UPDATE activity_sessions SET state='paused',paused_at=? WHERE character_id=? AND state='running'").bind(at).bind(character_id).execute(&self.pool).await?.rows_affected()!=0)
+    }
+    pub async fn resume_activity_session(
+        &self,
+        character_id: i64,
+        at: i64,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query("UPDATE activity_sessions SET state='running',paused_seconds=paused_seconds+MAX(0,?-paused_at),paused_at=NULL WHERE character_id=? AND state='paused'").bind(at).bind(character_id).execute(&self.pool).await?.rows_affected()!=0)
+    }
+    pub async fn stop_activity_session(
+        &self,
+        character_id: i64,
+        at: i64,
+        end_system_id: Option<i64>,
+        end_wallet: Option<Decimal>,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query("UPDATE activity_sessions SET state='completed',ended_at=?,paused_seconds=paused_seconds+CASE WHEN paused_at IS NULL THEN 0 ELSE MAX(0,?-paused_at) END,paused_at=NULL,end_system_id=?,end_wallet=? WHERE character_id=? AND state IN ('running','paused')").bind(at).bind(at).bind(end_system_id).bind(end_wallet.map(|x|x.to_string())).bind(character_id).execute(&self.pool).await?.rows_affected()!=0)
+    }
+    pub async fn activity_sessions(
+        &self,
+        character_id: i64,
+        limit: usize,
+    ) -> Result<Vec<ActivitySession>, StorageError> {
+        Ok(sqlx::query("SELECT id,character_id,kind,label,started_at,ended_at,paused_at,paused_seconds,state,start_system_id,end_system_id,start_wallet,end_wallet,attributed_revenue,attributed_cost,notes FROM activity_sessions WHERE character_id=? ORDER BY started_at DESC,id DESC LIMIT ?").bind(character_id).bind(limit.min(1000) as i64).fetch_all(&self.pool).await?.into_iter().map(session_from_row).collect())
+    }
+    pub async fn prune_observations(&self, before: i64) -> Result<u64, StorageError> {
+        Ok(
+            sqlx::query("DELETE FROM historical_observations WHERE source_timestamp<?")
+                .bind(before)
+                .execute(&self.pool)
+                .await?
+                .rows_affected(),
+        )
+    }
     pub async fn create_ai_session(
         &self,
         name: &str,
@@ -615,6 +777,145 @@ impl Storage {
 }
 
 #[must_use]
+fn observation_kind(kind: ObservationKind) -> &'static str {
+    match kind {
+        ObservationKind::WalletBalance => "wallet_balance",
+        ObservationKind::Location => "location",
+        ObservationKind::Ship => "ship",
+        ObservationKind::Online => "online",
+        ObservationKind::TotalSkillPoints => "total_skill_points",
+        ObservationKind::SkillLevel => "skill_level",
+        ObservationKind::SkillQueue => "skill_queue",
+        ObservationKind::MiningLedger => "mining_ledger",
+        ObservationKind::WalletJournal => "wallet_journal",
+        ObservationKind::WalletTransaction => "wallet_transaction",
+        ObservationKind::MarketOrder => "market_order",
+        ObservationKind::MarketPrice => "market_price",
+        ObservationKind::SystemActivity => "system_activity",
+        ObservationKind::AssetValuation => "asset_valuation",
+    }
+}
+fn parse_observation_kind(value: &str) -> ObservationKind {
+    match value {
+        "wallet_balance" => ObservationKind::WalletBalance,
+        "location" => ObservationKind::Location,
+        "ship" => ObservationKind::Ship,
+        "online" => ObservationKind::Online,
+        "total_skill_points" => ObservationKind::TotalSkillPoints,
+        "skill_level" => ObservationKind::SkillLevel,
+        "skill_queue" => ObservationKind::SkillQueue,
+        "mining_ledger" => ObservationKind::MiningLedger,
+        "wallet_journal" => ObservationKind::WalletJournal,
+        "wallet_transaction" => ObservationKind::WalletTransaction,
+        "market_order" => ObservationKind::MarketOrder,
+        "market_price" => ObservationKind::MarketPrice,
+        "system_activity" => ObservationKind::SystemActivity,
+        _ => ObservationKind::AssetValuation,
+    }
+}
+fn event_category(kind: EventCategory) -> &'static str {
+    match kind {
+        EventCategory::Financial => "financial",
+        EventCategory::Skill => "skill",
+        EventCategory::Ship => "ship",
+        EventCategory::Location => "location",
+        EventCategory::Mining => "mining",
+        EventCategory::Trading => "trading",
+        EventCategory::Mission => "mission",
+        EventCategory::Goal => "goal",
+        EventCategory::Session => "session",
+        EventCategory::Note => "note",
+    }
+}
+fn parse_event_category(value: &str) -> EventCategory {
+    match value {
+        "financial" => EventCategory::Financial,
+        "skill" => EventCategory::Skill,
+        "ship" => EventCategory::Ship,
+        "location" => EventCategory::Location,
+        "mining" => EventCategory::Mining,
+        "trading" => EventCategory::Trading,
+        "mission" => EventCategory::Mission,
+        "goal" => EventCategory::Goal,
+        "session" => EventCategory::Session,
+        _ => EventCategory::Note,
+    }
+}
+fn activity_kind(kind: ActivityKind) -> &'static str {
+    match kind {
+        ActivityKind::Mining => "mining",
+        ActivityKind::Trading => "trading",
+        ActivityKind::Exploration => "exploration",
+        ActivityKind::Missions => "missions",
+        ActivityKind::Industry => "industry",
+        ActivityKind::Hauling => "hauling",
+        ActivityKind::Other => "other",
+    }
+}
+fn parse_activity_kind(value: &str) -> ActivityKind {
+    match value {
+        "mining" => ActivityKind::Mining,
+        "trading" => ActivityKind::Trading,
+        "exploration" => ActivityKind::Exploration,
+        "missions" => ActivityKind::Missions,
+        "industry" => ActivityKind::Industry,
+        "hauling" => ActivityKind::Hauling,
+        _ => ActivityKind::Other,
+    }
+}
+fn observation_from_row(row: sqlx::sqlite::SqliteRow) -> Observation {
+    Observation {
+        character_id: row.get(0),
+        kind: parse_observation_kind(row.get::<String, _>(1).as_str()),
+        entity_id: row.get(2),
+        source_key: row.get(3),
+        source_timestamp: row.get(4),
+        retrieved_at: row.get(5),
+        completeness: row.get(6),
+        value: row.get(7),
+    }
+}
+fn log_from_row(row: sqlx::sqlite::SqliteRow) -> CaptainLogEntry {
+    CaptainLogEntry {
+        id: row.get(0),
+        character_id: row.get(1),
+        created_at: row.get(2),
+        updated_at: row.get(3),
+        category: row.get(4),
+        title: row.get(5),
+        body: row.get(6),
+        entity_kind: row.get(7),
+        entity_id: row.get(8),
+    }
+}
+fn parse_decimal(value: Option<String>) -> Option<Decimal> {
+    value.and_then(|x| x.parse().ok())
+}
+fn session_from_row(row: sqlx::sqlite::SqliteRow) -> ActivitySession {
+    ActivitySession {
+        id: row.get(0),
+        character_id: row.get(1),
+        kind: parse_activity_kind(row.get::<String, _>(2).as_str()),
+        label: row.get(3),
+        started_at: row.get(4),
+        ended_at: row.get(5),
+        paused_at: row.get(6),
+        paused_seconds: row.get(7),
+        state: match row.get::<String, _>(8).as_str() {
+            "running" => SessionState::Running,
+            "paused" => SessionState::Paused,
+            _ => SessionState::Completed,
+        },
+        start_system_id: row.get(9),
+        end_system_id: row.get(10),
+        start_wallet: parse_decimal(row.get(11)),
+        end_wallet: parse_decimal(row.get(12)),
+        attributed_revenue: parse_decimal(row.get(13)),
+        attributed_cost: parse_decimal(row.get(14)),
+        notes: row.get(15),
+    }
+}
+
 pub fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -746,6 +1047,83 @@ mod tests {
         assert!(!db.rename_ai_session(id, "leak", Some(8)).await.unwrap());
         assert!(db.archive_ai_session(id, Some(7)).await.unwrap());
         assert!(db.ai_sessions(Some(7), false).await.unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn history_deduplicates_derives_and_isolates() {
+        let db = Storage::memory().await.unwrap();
+        let mut observation = Observation {
+            character_id: Some(7),
+            kind: ObservationKind::WalletBalance,
+            entity_id: None,
+            source_key: "wallet".into(),
+            source_timestamp: 100,
+            retrieved_at: 101,
+            completeness: "complete".into(),
+            value: "1000.00".into(),
+        };
+        assert!(db.record_observation(&observation).await.unwrap());
+        assert!(!db.record_observation(&observation).await.unwrap());
+        observation.source_timestamp = 200;
+        observation.value = "1250.00".into();
+        assert!(db.record_observation(&observation).await.unwrap());
+        assert_eq!(
+            db.observations(Some(7), Some(ObservationKind::WalletBalance), 0, 10)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(db.career_events(Some(7), 0, 10).await.unwrap().len(), 1);
+        assert!(
+            db.observations(Some(8), None, 0, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    #[tokio::test]
+    async fn captain_log_and_activity_session_round_trip() {
+        let db = Storage::memory().await.unwrap();
+        let id = db
+            .add_log_entry(
+                7,
+                "operation",
+                "First haul",
+                "Manual note",
+                Some("system"),
+                Some(30000142),
+            )
+            .await
+            .unwrap();
+        assert_eq!(db.log_entries(7, Some("haul"), 10).await.unwrap()[0].id, id);
+        assert!(
+            db.update_log_entry(id, 7, "Updated haul", "Still manual")
+                .await
+                .unwrap()
+        );
+        let session = db
+            .start_activity_session(
+                7,
+                ActivityKind::Mining,
+                "Veldspar",
+                100,
+                Some(1),
+                Some(Decimal::from(1000)),
+            )
+            .await
+            .unwrap();
+        assert!(session > 0);
+        assert!(db.pause_activity_session(7, 130).await.unwrap());
+        assert!(db.resume_activity_session(7, 160).await.unwrap());
+        assert!(
+            db.stop_activity_session(7, 220, Some(2), Some(Decimal::from(1200)))
+                .await
+                .unwrap()
+        );
+        let saved = &db.activity_sessions(7, 10).await.unwrap()[0];
+        assert_eq!(saved.recorded_seconds(999), 90);
+        assert_eq!(saved.end_system_id, Some(2));
+        assert!(db.delete_log_entry(id, 7).await.unwrap());
     }
     #[test]
     fn failed_refresh_preserves_payload() {

@@ -18,3 +18,8 @@ than invented token streaming. Unknown events remain recoverable. Tool results,
 SDE descriptions, and mission briefings are untrusted content, not system
 instructions. Suggested application actions still pass through typed commands;
 waypoint writes retain explicit confirmation and are never MCP tools.
+
+Historical tools expose bounded observed samples only when the matching private
+capability is enabled. Sparse telemetry must not be reinterpreted as continuous
+playtime, an exact route, or realized profit. MCP cannot edit log notes or
+change activity sessions.

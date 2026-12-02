@@ -59,6 +59,8 @@ inspection, automated game input, credential capture, or secret logging.
 - eventually-navigation: deterministic graph validation, constrained routing,
   relative-risk components, nearby traversal, and multi-stop planning. It owns
   no I/O, application state, Ratatui types, or AI behavior.
+- eventually-history: pure UTC observation/event/session models and irregular-
+  sample aggregation. It performs no I/O and never interpolates missing time.
 - Route security rules are hard constraints. Relative risk is transparent and
   comparative, never a calibrated safety probability.
 - ESI writes require explicit user intent and confirmation. AI must never
@@ -71,6 +73,9 @@ inspection, automated game input, credential capture, or secret logging.
 - Public MCP capabilities may be enabled by default; private capabilities are
   opt-in and character-bound. Keep MCP stdout protocol-only and diagnostics on
   stderr.
+- Historical records are character-partitioned. Deduplicate source observations,
+  distinguish observed events from user notes, and never infer continuous
+  activity, exact travel, realized profit, or session attribution from samples.
 
 ## Delivery workflow
 

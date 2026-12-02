@@ -24,7 +24,7 @@ Mission/progression commands: `:mission new`, `:mission import <file>`, `:missio
 
 Leader destinations are d Dashboard, m Market, n Mining, i Intelligence,
 r Navigation, f Fittings, s Skills, w Wallet, q Missions, a AI advisor,
-c Characters, e Item intelligence, u Static data, and ? Help.
+c Characters, e Item intelligence, u Static data, g Captain's log, and ? Help.
 
 Command and search modes provide insertion, Backspace/Delete, arrows,
 Home/End, Up/Down history, Enter to submit, and Esc to cancel. Insert and
@@ -76,3 +76,8 @@ Trading: `:trade scan [--budget 5m] [--cargo 400] [--jumps 5] [--highsec]`,
 `:trade orders`, `:trade watch [add|remove <item>]`, `:trade refresh`,
 `:trade cancel`, and `:trade config`. `Space m` is the conflict-free market
 workspace leader binding.
+
+History: `Space g`, `:log`, `:log add <note>`, `:log search <query>`,
+`:history wallet --period 30d`, `:history mining --period 7d`,
+`:history skills`, `:history summary`, `:session start <activity>`,
+`:session pause|resume|stop|status|history`, and `:stats [--period 7d]`.

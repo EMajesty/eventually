@@ -1,5 +1,18 @@
 # Architecture
 
+## M010 historical boundary
+
+`eventually-history` owns pure UTC models, conservative change derivation,
+session duration, daily buckets, and irregular-sample summaries. SQLite stores
+raw observations, derived events, activity sessions, and manual notes in
+separate tables. Private rows carry character identity; identical source
+observations are ignored transactionally. Existing ESI responses feed history
+after normal synchronization, so collection does not add polling.
+
+MCP history and navigation tools use the same storage and deterministic graph
+services as the application. They return bounded aggregates/samples with
+coverage warnings and cannot mutate application or game state.
+
 ## M009 AI service boundary
 
 `eventually-mcp` is a read-only stdio facade over existing storage and universe

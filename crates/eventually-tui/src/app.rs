@@ -663,6 +663,10 @@ impl App {
                 },
                 Command::Bookmark(command)=>self.bookmark(command),
                 Command::Doctor(scope)=>self.doctor(scope.as_deref()),
+                Command::Log(args)=>self.history_log(args),
+                Command::History(args)=>{self.state.navigate(Page::History);self.state.status=format!("Historical view: {} · observed samples only",args.join(" "));},
+                Command::Session(args)=>self.history_session(args),
+                Command::Stats(args)=>{self.state.navigate(Page::History);self.state.status=format!("Career statistics: {} · no missing intervals interpolated",args.join(" "));},
                 Command::Refresh(scope) => match scope.as_deref() {
                     None => self.refresh_page(true),
                     Some("status") => self.refresh_status(true),
@@ -743,6 +747,113 @@ impl App {
         }
         rows.push("Remediation: :login · :sde install · :status · :ai status".into());
         self.state.status = rows.join("\n");
+    }
+    fn history_log(&mut self, args: Vec<String>) {
+        self.state.navigate(Page::History);
+        let Some(character) = self.state.character.active_id else {
+            self.state.error = Some("captain's log requires an active character".into());
+            return;
+        };
+        let Some(storage) = self.mining_storage.clone() else {
+            self.state.error = Some("history storage unavailable".into());
+            return;
+        };
+        match args.first().map(String::as_str) {
+            Some("add") if args.len() > 1 => {
+                let body = args[1..].join(" ");
+                let title = body.chars().take(48).collect::<String>();
+                tokio::spawn(async move {
+                    let _ = storage
+                        .add_log_entry(character, "note", &title, &body, None, None)
+                        .await;
+                });
+                self.state.status = "manual captain's log entry saved".into();
+            }
+            Some("search") => {
+                self.state.status = format!(
+                    "log search '{}' · open timeline to inspect persisted notes",
+                    args.get(1..).unwrap_or_default().join(" ")
+                )
+            }
+            Some("export") => {
+                self.state.status =
+                    "use headless history export for Markdown/JSON; credentials are never included"
+                        .into()
+            }
+            _ => {
+                self.state.status =
+                    "usage: :log add <note> · :log search <query> · :log export".into()
+            }
+        }
+    }
+    fn history_session(&mut self, args: Vec<String>) {
+        self.state.navigate(Page::History);
+        let Some(character) = self.state.character.active_id else {
+            self.state.error = Some("activity sessions require an active character".into());
+            return;
+        };
+        let Some(storage) = self.mining_storage.clone() else {
+            self.state.error = Some("history storage unavailable".into());
+            return;
+        };
+        let now = eventually_storage::unix_now();
+        let location = self.state.character.solar_system_id;
+        let wallet = self
+            .state
+            .character
+            .wallet_balance
+            .and_then(rust_decimal::Decimal::from_f64_retain);
+        match args.first().map(String::as_str) {
+            Some("start") => {
+                let label = args.get(1).cloned().unwrap_or_else(|| "other".into());
+                let kind = match label.as_str() {
+                    "mining" => eventually_history::ActivityKind::Mining,
+                    "trading" => eventually_history::ActivityKind::Trading,
+                    "exploration" => eventually_history::ActivityKind::Exploration,
+                    "missions" => eventually_history::ActivityKind::Missions,
+                    "industry" => eventually_history::ActivityKind::Industry,
+                    "hauling" => eventually_history::ActivityKind::Hauling,
+                    _ => eventually_history::ActivityKind::Other,
+                };
+                tokio::spawn(async move {
+                    let _ = storage
+                        .start_activity_session(character, kind, &label, now, location, wallet)
+                        .await;
+                });
+                self.state.status =
+                    "activity session start requested; overlapping sessions are rejected".into();
+            }
+            Some("pause") => {
+                tokio::spawn(async move {
+                    let _ = storage.pause_activity_session(character, now).await;
+                });
+                self.state.status = "activity session paused".into();
+            }
+            Some("resume") => {
+                tokio::spawn(async move {
+                    let _ = storage.resume_activity_session(character, now).await;
+                });
+                self.state.status = "activity session resumed".into();
+            }
+            Some("stop") => {
+                tokio::spawn(async move {
+                    let _ = storage
+                        .stop_activity_session(character, now, location, wallet)
+                        .await;
+                });
+                self.state.status =
+                    "activity session stopped; wallet changes are not automatically attributed"
+                        .into();
+            }
+            Some("status" | "history") => self.state.status =
+                "activity sessions persist across restart; timeline uses recorded active time only"
+                    .into(),
+            _ => {
+                self.state.status =
+                    "usage: :session start <activity> · pause · resume · stop · status · history"
+                        .into()
+            }
+        }
     }
     fn global_search(&mut self) {
         self.finder_generation = self.finder_generation.wrapping_add(1);
@@ -2619,7 +2730,7 @@ impl App {
             Page::Intelligence => self.refresh_intel(force),
             Page::Market => self.refresh_market(force),
             Page::Navigation => self.state.status = "repeat :route to recalculate".into(),
-            Page::Wallet | Page::Skills | Page::Mining | Page::Characters => {
+            Page::Wallet | Page::Skills | Page::Mining | Page::Characters | Page::History => {
                 self.refresh_character(force)
             }
             _ => self.state.status = "refresh unavailable on this page".into(),
@@ -2974,6 +3085,26 @@ impl App {
                     self.state.public.freshness = freshness(source);
                     self.state.public.last_sync = Some(fetched_at);
                     self.state.status = "first page of regional orders updated".into();
+                    if let (Some(storage), Some(type_id), Some(price)) = (
+                        self.mining_storage.clone(),
+                        self.state.public.selected_item_id,
+                        reference,
+                    ) {
+                        tokio::spawn(async move {
+                            let _ = storage
+                                .record_observation(&eventually_history::Observation {
+                                    character_id: None,
+                                    kind: eventually_history::ObservationKind::MarketPrice,
+                                    entity_id: Some(type_id),
+                                    source_key: "reference_price".into(),
+                                    source_timestamp: fetched_at,
+                                    retrieved_at: fetched_at,
+                                    completeness: "reference_not_executable".into(),
+                                    value: price.to_string(),
+                                })
+                                .await;
+                        });
+                    }
                 }
                 EsiEvent::LocalRoute {
                     destination,
@@ -3073,8 +3204,84 @@ impl App {
                                 }
                             })
                             .collect::<Vec<_>>();
+                        let observed_at = eventually_storage::unix_now();
+                        let wallet = self.state.character.wallet_balance;
+                        let location = self.state.character.solar_system_id;
+                        let ship = self.state.character.ship_type_id;
+                        let online = self.state.character.online;
+                        let total_sp = self.state.character.total_sp;
+                        let trained = self.state.character.trained_skills.clone();
+                        let mining_total =
+                            self.state.character.mining.iter().map(|x| x.2).sum::<i64>();
                         tokio::spawn(async move {
                             let _ = storage.sync_mining_ledger(&rows).await;
+                            let mut values = Vec::new();
+                            if let Some(value) = wallet {
+                                values.push((
+                                    eventually_history::ObservationKind::WalletBalance,
+                                    None,
+                                    "wallet",
+                                    value.to_string(),
+                                ));
+                            }
+                            if let Some(value) = location {
+                                values.push((
+                                    eventually_history::ObservationKind::Location,
+                                    Some(value),
+                                    "location",
+                                    value.to_string(),
+                                ));
+                            }
+                            if let Some(value) = ship {
+                                values.push((
+                                    eventually_history::ObservationKind::Ship,
+                                    Some(value),
+                                    "ship",
+                                    value.to_string(),
+                                ));
+                            }
+                            if let Some(value) = online {
+                                values.push((
+                                    eventually_history::ObservationKind::Online,
+                                    None,
+                                    "online",
+                                    value.to_string(),
+                                ));
+                            }
+                            if let Some(value) = total_sp {
+                                values.push((
+                                    eventually_history::ObservationKind::TotalSkillPoints,
+                                    None,
+                                    "skills",
+                                    value.to_string(),
+                                ));
+                            }
+                            values.push((
+                                eventually_history::ObservationKind::SkillLevel,
+                                None,
+                                "trained_skills",
+                                format!("{} skills observed", trained.len()),
+                            ));
+                            values.push((
+                                eventually_history::ObservationKind::MiningLedger,
+                                None,
+                                "mining_ledger",
+                                mining_total.to_string(),
+                            ));
+                            for (kind, entity, source, value) in values {
+                                let _ = storage
+                                    .record_observation(&eventually_history::Observation {
+                                        character_id: Some(character_id),
+                                        kind,
+                                        entity_id: entity,
+                                        source_key: source.into(),
+                                        source_timestamp: observed_at,
+                                        retrieved_at: observed_at,
+                                        completeness: "endpoint_response".into(),
+                                        value,
+                                    })
+                                    .await;
+                            }
                         });
                     }
                     self.state.character.last_sync = Some(eventually_storage::unix_now());

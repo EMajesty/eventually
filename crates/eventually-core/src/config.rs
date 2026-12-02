@@ -58,6 +58,26 @@ impl Default for McpSettings {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct HistorySettings {
+    pub observation_retention_days: u16,
+    pub market_observation_limit: usize,
+    pub system_activity_retention_days: u16,
+    pub retain_detailed_financial_records: bool,
+    pub local_utc_offset_seconds: i32,
+}
+impl Default for HistorySettings {
+    fn default() -> Self {
+        Self {
+            observation_retention_days: 365,
+            market_observation_limit: 10_000,
+            system_activity_retention_days: 30,
+            retain_detailed_financial_records: true,
+            local_utc_offset_seconds: 0,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct EsiSettings {
     pub base_url: String,
     pub sde_base_url: String,
@@ -297,6 +317,7 @@ pub struct Config {
     pub trading: TradingSettings,
     pub navigation: NavigationSettings,
     pub mcp: McpSettings,
+    pub history: HistorySettings,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -313,6 +334,7 @@ impl Default for Config {
             trading: TradingSettings::default(),
             navigation: NavigationSettings::default(),
             mcp: McpSettings::default(),
+            history: HistorySettings::default(),
         }
     }
 }
@@ -360,6 +382,14 @@ impl Config {
         {
             return Err(ConfigError::Validation(
                 "MCP budgets must be positive and result size at least 1024 bytes".into(),
+            ));
+        }
+        if self.history.observation_retention_days == 0
+            || self.history.market_observation_limit == 0
+            || self.history.system_activity_retention_days == 0
+        {
+            return Err(ConfigError::Validation(
+                "history retention values must be positive".into(),
             ));
         }
         if self.ai.max_line_bytes < 1024 || self.ai.max_output_bytes < self.ai.max_line_bytes {

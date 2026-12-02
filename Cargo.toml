@@ -10,6 +10,7 @@ members = [
   "crates/eventually-market",
   "crates/eventually-navigation",
   "crates/eventually-progression",
+  "crates/eventually-history",
   "crates/eventually-mcp",
   "crates/eventually-tui",
   "crates/eventually-cli",

@@ -120,6 +120,7 @@ impl InputEngine {
                 KeyCode::Char('q') => Action::Navigate(Page::Missions),
                 KeyCode::Char('a') => Action::Navigate(Page::Advisor),
                 KeyCode::Char('c') => Action::Navigate(Page::Characters),
+                KeyCode::Char('g') => Action::Navigate(Page::History),
                 KeyCode::Char('?') => Action::Navigate(Page::Help),
                 _ => Action::Unavailable("leader binding"),
             };
@@ -332,6 +333,7 @@ fn leader_entries() -> Vec<(char, Page)> {
         ('q', Page::Missions),
         ('a', Page::Advisor),
         ('c', Page::Characters),
+        ('g', Page::History),
         ('e', Page::Items),
         ('u', Page::StaticData),
         ('?', Page::Help),

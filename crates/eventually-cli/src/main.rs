@@ -76,6 +76,11 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Inspect persisted character history without starting the TUI.
+    History {
+        #[arg(trailing_var_arg = true)]
+        args: Vec<String>,
+    },
 }
 #[derive(Debug, Subcommand)]
 enum McpCommand {
@@ -116,6 +121,7 @@ async fn main() -> Result<()> {
             Command::Agent { name } => headless_static(name, Some(EntityKind::Agent)).await,
             Command::Mine { args } => headless_mine(&config, args).await,
             Command::Trade { args } => headless_trade(&config, args).await,
+            Command::History { args } => headless_history(&config, args).await,
             command => headless_esi(&config, cli.demo, command).await,
         };
     }
@@ -568,10 +574,79 @@ async fn headless_esi(config: &Config, demo: bool, command: Command) -> Result<(
         | Command::Item { .. }
         | Command::Ship { .. }
         | Command::Skill { .. }
-        | Command::Agent { .. } => unreachable!(),
+        | Command::Agent { .. }
+        | Command::History { .. } => unreachable!(),
         Command::Mine { .. } => unreachable!(),
         Command::Trade { .. } => unreachable!(),
         Command::Doctor { .. } | Command::Mcp { .. } => unreachable!(),
+    }
+    Ok(())
+}
+async fn headless_history(_config: &Config, args: Vec<String>) -> Result<()> {
+    let store = FileCredentialStore::new(Config::credentials_dir()?).await?;
+    let character = store
+        .active()
+        .await?
+        .context("history requires an active character")?;
+    let storage = Storage::open(&Config::database_path()?).await?;
+    let days = args
+        .windows(2)
+        .find(|x| x[0] == "--period")
+        .and_then(|x| x[1].trim_end_matches('d').parse::<i64>().ok())
+        .unwrap_or(30)
+        .clamp(1, 3650);
+    let since = eventually_storage::unix_now() - days * 86_400;
+    let scope = args.first().map(String::as_str).unwrap_or("summary");
+    match scope {
+        "wallet" => println!(
+            "{}",
+            serde_json::to_string_pretty(
+                &storage
+                    .observations(
+                        Some(character),
+                        Some(eventually_history::ObservationKind::WalletBalance),
+                        since,
+                        500
+                    )
+                    .await?
+            )?
+        ),
+        "mining" => println!(
+            "{}",
+            serde_json::to_string_pretty(
+                &storage
+                    .observations(
+                        Some(character),
+                        Some(eventually_history::ObservationKind::MiningLedger),
+                        since,
+                        500
+                    )
+                    .await?
+            )?
+        ),
+        "skills" => println!(
+            "{}",
+            serde_json::to_string_pretty(
+                &storage
+                    .observations(
+                        Some(character),
+                        Some(eventually_history::ObservationKind::TotalSkillPoints),
+                        since,
+                        500
+                    )
+                    .await?
+            )?
+        ),
+        "sessions" => println!(
+            "{}",
+            serde_json::to_string_pretty(&storage.activity_sessions(character, 500).await?)?
+        ),
+        _ => println!(
+            "{}",
+            serde_json::to_string_pretty(
+                &storage.career_events(Some(character), since, 500).await?
+            )?
+        ),
     }
     Ok(())
 }
@@ -600,6 +675,7 @@ fn apply_bindings(input: &mut InputEngine, config: &Config) -> Result<()> {
             "missions" => Action::Navigate(Page::Missions),
             "advisor" | "ask" => Action::Navigate(Page::Advisor),
             "characters" | "character" => Action::Navigate(Page::Characters),
+            "history" | "log" => Action::Navigate(Page::History),
             "help" => Action::Help,
             "quit" => Action::Quit,
             other => anyhow::bail!("unknown keybinding action '{other}'"),
@@ -676,6 +752,7 @@ fn configured_capabilities(config: &Config) -> Result<BTreeSet<Capability>> {
             "private-mining" => Capability::PrivateMining,
             "private-missions" => Capability::PrivateMissions,
             "private-goals" => Capability::PrivateGoals,
+            "private-history" => Capability::PrivateHistory,
             other => anyhow::bail!("unknown MCP capability '{other}'"),
         };
         capabilities.insert(capability);

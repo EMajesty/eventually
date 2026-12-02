@@ -47,12 +47,21 @@ private_context_enabled = false
 enabled = false
 # executable = "/absolute/path/to/eventually"
 private_capabilities = []
+# Available private groups include private-history in addition to the documented
+# wallet, skills, mining, missions, and goals groups.
 max_tool_calls = 12
 max_concurrent_tools = 2
 max_result_bytes = 32768
 max_search_results = 20
 tool_timeout_seconds = 15
 conversation_retention_days = 90
+
+[history]
+observation_retention_days = 365
+market_observation_limit = 10000
+system_activity_retention_days = 30
+retain_detailed_financial_records = true
+local_utc_offset_seconds = 0
 
 [sde]
 base_url = "https://sde.evetech.net/tranquility/latest/"

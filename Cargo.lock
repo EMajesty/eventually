@@ -886,6 +886,7 @@ dependencies = [
  "eventually-auth",
  "eventually-core",
  "eventually-esi",
+ "eventually-history",
  "eventually-market",
  "eventually-mcp",
  "eventually-mining",
@@ -894,6 +895,7 @@ dependencies = [
  "eventually-tui",
  "eventually-universe",
  "rust_decimal",
+ "serde_json",
  "tokio",
  "tokio-util",
  "tracing",
@@ -932,6 +934,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "eventually-history"
+version = "0.1.0"
+dependencies = [
+ "rust_decimal",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "eventually-market"
 version = "0.1.0"
 dependencies = [
@@ -945,8 +956,12 @@ dependencies = [
 name = "eventually-mcp"
 version = "0.1.0"
 dependencies = [
+ "eventually-history",
+ "eventually-mining",
+ "eventually-navigation",
  "eventually-storage",
  "eventually-universe",
+ "rust_decimal",
  "serde",
  "serde_json",
  "tempfile",
@@ -985,7 +1000,9 @@ dependencies = [
 name = "eventually-storage"
 version = "0.1.0"
 dependencies = [
+ "eventually-history",
  "eventually-progression",
+ "rust_decimal",
  "serde",
  "serde_json",
  "sqlx",
@@ -1003,6 +1020,7 @@ dependencies = [
  "eventually-auth",
  "eventually-core",
  "eventually-esi",
+ "eventually-history",
  "eventually-market",
  "eventually-mining",
  "eventually-navigation",

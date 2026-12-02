@@ -71,6 +71,7 @@ fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         Page::Mining => mining(frame, area, app, class),
         Page::Items => item_intelligence(frame, area, app, class),
         Page::StaticData => static_data(frame, area, app),
+        Page::History => history(frame, area, app, class),
         Page::Help => frame.render_widget(Paragraph::new(
             "NORMAL  j/k move · gg/G ends · Ctrl+d/u half page\n        h/l or Tab panels · / search · : command\n        Space leader · ? help · Esc normal\n\nCOMMAND :ask <prompt> · :research <prompt> · :ai cancel\n        :dashboard · :market · :mining · :intel · :route\n        :fit · :skills · :wallet · :missions · :q"
         ).wrap(Wrap { trim: false }).scroll((app.state.scroll, 0)), area),
@@ -78,6 +79,49 @@ fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         page => frame.render_widget(Paragraph::new(format!(
             "{}\n\nNot yet implemented. No live data is shown.", page.title()
         )).block(panel_block(page.title(), true, app)).wrap(Wrap { trim: false }), area),
+    }
+}
+
+fn history(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let active = app.state.character.active_id.map_or_else(
+        || "No active character · :login".into(),
+        |id| format!("Character {id}"),
+    );
+    let timeline = format!(
+        "{active}\n\n{}\n\nManual entries and observed events are distinct. Sparse observations do not imply continuous activity.\n\n:log add · :log search <text> · :history wallet --period 30d\n:session start <activity> · :session pause|resume|stop|status",
+        app.state.status
+    );
+    let summary = "HISTORICAL COVERAGE\n\nWallet, location, ship, skills, mining ledger, market activity, missions and goals are recorded when those existing responses are processed.\n\nCash flow is not realized profit. Unknown cost basis stays unknown. Estimated asset value is not exact net worth.";
+    if class == LayoutClass::Compact {
+        let rows =
+            Layout::vertical([Constraint::Percentage(60), Constraint::Percentage(40)]).split(area);
+        frame.render_widget(
+            Paragraph::new(timeline)
+                .block(panel_block("Timeline", app.state.panel == 0, app))
+                .wrap(Wrap { trim: false }),
+            rows[0],
+        );
+        frame.render_widget(
+            Paragraph::new(summary)
+                .block(panel_block("Analytics", app.state.panel == 1, app))
+                .wrap(Wrap { trim: false }),
+            rows[1],
+        );
+    } else {
+        let cols = Layout::horizontal([Constraint::Percentage(60), Constraint::Percentage(40)])
+            .split(area);
+        frame.render_widget(
+            Paragraph::new(timeline)
+                .block(panel_block("Captain's log", app.state.panel == 0, app))
+                .wrap(Wrap { trim: false }),
+            cols[0],
+        );
+        frame.render_widget(
+            Paragraph::new(summary)
+                .block(panel_block("History summary", app.state.panel == 1, app))
+                .wrap(Wrap { trim: false }),
+            cols[1],
+        );
     }
 }
 
@@ -1293,6 +1337,28 @@ mod tests {
             assert!(content.contains("Jita"));
             assert!(content.contains("CACHED"));
             assert!(content.contains("Ship kills"));
+        }
+    }
+    #[test]
+    fn history_workspace_is_adaptive_and_truthful() {
+        for width in [40, 80, 120] {
+            let backend = TestBackend::new(width, 40);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let app = App::new(
+                AppState::new(Page::History, false),
+                InputEngine::default(),
+                Arc::new(MockBackend),
+            );
+            terminal.draw(|frame| render(frame, &app)).unwrap();
+            let content = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>();
+            assert!(content.contains("Sparse observations"));
+            assert!(content.contains("History summary") || content.contains("Analytics"));
         }
     }
 }

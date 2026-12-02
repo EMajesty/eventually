@@ -1,8 +1,16 @@
 //! Bounded, read-only MCP facade over EVENTUALLY local services.
 //! Stdout is owned by the protocol; diagnostics use tracing/stderr.
 
+use eventually_history::ObservationKind;
+use eventually_mining::{
+    CubicMetres, Isk, Ore, OreMix, Percent, PlanInput, ResourceCategory, Seconds,
+};
+use eventually_navigation::{
+    Connection, Constraints, Graph, Observation as NavObservation, RiskWeights, Strategy, System,
+};
 use eventually_storage::Storage;
 use eventually_universe::UniverseDb;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
@@ -22,6 +30,7 @@ pub enum Capability {
     PrivateMining,
     PrivateMissions,
     PrivateGoals,
+    PrivateHistory,
 }
 impl Capability {
     #[must_use]
@@ -148,6 +157,51 @@ impl ToolServer {
         if self.config.capabilities.contains(&Capability::PrivateGoals) {
             x.push("goal_progress")
         }
+        if self
+            .config
+            .capabilities
+            .contains(&Capability::LocalAnalytics)
+        {
+            x.extend([
+                "route_calculate",
+                "nearby_systems",
+                "system_intelligence",
+                "mining_plan",
+                "mining_upgrades",
+            ])
+        }
+        if self
+            .config
+            .capabilities
+            .contains(&Capability::PrivateWallet)
+        {
+            x.extend([
+                "character_summary",
+                "character_wallet_summary",
+                "wallet_history",
+            ])
+        }
+        if self
+            .config
+            .capabilities
+            .contains(&Capability::PrivateSkills)
+        {
+            x.extend(["character_skills", "skill_history"])
+        }
+        if self
+            .config
+            .capabilities
+            .contains(&Capability::PrivateMining)
+        {
+            x.push("mining_history")
+        }
+        if self
+            .config
+            .capabilities
+            .contains(&Capability::PrivateHistory)
+        {
+            x.extend(["history_summary", "activity_sessions", "career_events"])
+        }
         x
     }
     pub fn tools(&self) -> Vec<Value> {
@@ -202,6 +256,39 @@ impl ToolServer {
         if name == "goal_progress" {
             self.require(Capability::PrivateGoals)?;
             return self.goals().await;
+        }
+        if matches!(
+            name,
+            "character_summary" | "character_wallet_summary" | "wallet_history"
+        ) {
+            self.require(Capability::PrivateWallet)?;
+            return self.private_history(name, args).await;
+        }
+        if matches!(name, "character_skills" | "skill_history") {
+            self.require(Capability::PrivateSkills)?;
+            return self.private_history(name, args).await;
+        }
+        if name == "mining_history" {
+            self.require(Capability::PrivateMining)?;
+            return self.private_history(name, args).await;
+        }
+        if matches!(
+            name,
+            "history_summary" | "activity_sessions" | "career_events"
+        ) {
+            self.require(Capability::PrivateHistory)?;
+            return self.private_history(name, args).await;
+        }
+        if matches!(
+            name,
+            "route_calculate" | "nearby_systems" | "system_intelligence"
+        ) {
+            self.require(Capability::LocalAnalytics)?;
+            return self.navigation(name, args).await;
+        }
+        if matches!(name, "mining_plan" | "mining_upgrades") {
+            self.require(Capability::LocalAnalytics)?;
+            return self.mining(name, args);
         }
         self.require(Capability::PublicUniverse)?;
         let db = self.universe.as_ref().ok_or_else(|| {
@@ -345,6 +432,249 @@ impl ToolServer {
             "local user goals",
         ))
     }
+    async fn private_history(&self, name: &str, args: Value) -> Result<Envelope, McpError> {
+        let character = self
+            .config
+            .character_id
+            .ok_or(McpError::Permission(Capability::PrivateHistory))?;
+        let storage = self
+            .storage
+            .as_ref()
+            .ok_or_else(|| McpError::Unavailable("local storage unavailable".into()))?;
+        let days = args
+            .get("days")
+            .and_then(Value::as_i64)
+            .unwrap_or(30)
+            .clamp(1, 3650);
+        let since = eventually_storage::unix_now().saturating_sub(days * 86_400);
+        let data = match name {
+            "activity_sessions" => json!(
+                storage
+                    .activity_sessions(character, 100)
+                    .await
+                    .map_err(storage_error)?
+            ),
+            "career_events" => json!(
+                storage
+                    .career_events(Some(character), since, 100)
+                    .await
+                    .map_err(storage_error)?
+            ),
+            "wallet_history" | "character_wallet_summary" => json!(
+                storage
+                    .observations(
+                        Some(character),
+                        Some(ObservationKind::WalletBalance),
+                        since,
+                        200
+                    )
+                    .await
+                    .map_err(storage_error)?
+            ),
+            "character_skills" | "skill_history" => json!(
+                storage
+                    .observations(
+                        Some(character),
+                        Some(ObservationKind::TotalSkillPoints),
+                        since,
+                        200
+                    )
+                    .await
+                    .map_err(storage_error)?
+            ),
+            "mining_history" => {
+                json!({"observations":storage.observations(Some(character),Some(ObservationKind::MiningLedger),since,200).await.map_err(storage_error)?,"ledger":storage.mining_ledger(character).await.map_err(storage_error)?})
+            }
+            "character_summary" => {
+                json!({"character_id":character,"wallet":storage.observations(Some(character),Some(ObservationKind::WalletBalance),since,1).await.map_err(storage_error)?,"location":storage.observations(Some(character),Some(ObservationKind::Location),since,1).await.map_err(storage_error)?,"ship":storage.observations(Some(character),Some(ObservationKind::Ship),since,1).await.map_err(storage_error)?})
+            }
+            _ => {
+                json!({"events":storage.career_events(Some(character),since,50).await.map_err(storage_error)?,"sessions":storage.activity_sessions(character,20).await.map_err(storage_error)?})
+            }
+        };
+        let mut envelope = env(data, "local character-partitioned history");
+        envelope.completeness = "observed_samples_only";
+        envelope.warnings.push(
+            "sparse observations do not imply continuous activity or exact event time".into(),
+        );
+        Ok(envelope)
+    }
+    async fn navigation(&self, name: &str, args: Value) -> Result<Envelope, McpError> {
+        let db = self
+            .universe
+            .as_ref()
+            .ok_or_else(|| McpError::Unavailable("SDE not installed".into()))?;
+        if name == "system_intelligence" {
+            let id = id_arg(&args)?;
+            let rows = self
+                .storage
+                .as_ref()
+                .ok_or_else(|| McpError::Unavailable("storage unavailable".into()))?
+                .activity_history(id, 0)
+                .await
+                .map_err(storage_error)?;
+            let mut e = env(
+                json!(rows.into_iter().take(100).collect::<Vec<_>>()),
+                "cached public ESI observations",
+            );
+            e.warnings
+                .push("aggregate reports do not identify players or prove safety".into());
+            return Ok(e);
+        }
+        let origin = args
+            .get("origin_id")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| McpError::Invalid("origin_id must be an integer".into()))?;
+        if name == "nearby_systems" {
+            let jumps = args
+                .get("jumps")
+                .and_then(Value::as_u64)
+                .unwrap_or(5)
+                .clamp(1, 20) as usize;
+            return Ok(env(
+                json!(
+                    db.within_jumps(origin, jumps)
+                        .await
+                        .map_err(universe_error)?
+                ),
+                "official SDE stargate graph",
+            ));
+        }
+        let destination = args
+            .get("destination_id")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| McpError::Invalid("destination_id must be an integer".into()))?;
+        let systems = db
+            .navigation_systems()
+            .await
+            .map_err(universe_error)?
+            .into_iter()
+            .map(|(s, stations)| System {
+                id: s.id,
+                name: s.name,
+                constellation_id: s.constellation_id,
+                region_id: s.region_id,
+                security: s.security_status,
+                npc_stations: stations,
+            });
+        let connections = db
+            .stargate_connections()
+            .await
+            .map_err(universe_error)?
+            .into_iter()
+            .map(|x| Connection {
+                from: x.from_system_id,
+                to: x.to_system_id,
+            });
+        let graph =
+            Graph::new(systems, connections).map_err(|e| McpError::Unavailable(e.to_string()))?;
+        let constraints = Constraints {
+            maximum_jumps: args
+                .get("maximum_jumps")
+                .and_then(Value::as_u64)
+                .unwrap_or(100)
+                .clamp(1, 1000) as u16,
+            highsec_only: args
+                .get("highsec_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            ..Constraints::default()
+        };
+        let route = graph
+            .route(
+                origin,
+                destination,
+                &constraints,
+                Strategy::Shortest,
+                &std::collections::HashMap::<i64, NavObservation>::new(),
+                RiskWeights::default(),
+            )
+            .map_err(|e| McpError::Unavailable(e.to_string()))?;
+        let mut e = env(
+            json!(route),
+            "official SDE stargate graph + deterministic navigation engine",
+        );
+        e.warnings
+            .push("static stargates only; route safety is not guaranteed".into());
+        Ok(e)
+    }
+    fn mining(&self, name: &str, args: Value) -> Result<Envelope, McpError> {
+        let decimal = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_f64)
+                .and_then(Decimal::from_f64_retain)
+                .ok_or_else(|| McpError::Invalid(format!("{key} must be a number")))
+        };
+        if name == "mining_upgrades" {
+            let comparison = eventually_mining::compare_upgrade(
+                CubicMetres(decimal("current_hourly_m3")?),
+                decimal("current_multiplier")?,
+                decimal("proposed_multiplier")?,
+                decimal("isk_per_m3")?,
+                Isk(decimal("cost_isk")?),
+                args.get("skills_met")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                None,
+            )
+            .map_err(|e| McpError::Invalid(e.to_string()))?;
+            return Ok(env(
+                json!({"yield_gain_percent":comparison.yield_gain.0,"acquisition_cost_isk":comparison.acquisition_cost.0,"additional_revenue_per_hour_isk":comparison.additional_revenue_per_hour.0,"payback_seconds":comparison.payback.map(|x|x.0),"skills_met":comparison.skills_met,"fitting_feasibility":comparison.fitting_feasibility}),
+                "deterministic mining engine",
+            ));
+        }
+        let duration = args
+            .get("duration_seconds")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| McpError::Invalid("duration_seconds must be an integer".into()))?;
+        let ore = Ore {
+            type_id: args
+                .get("ore_type_id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| McpError::Invalid("ore_type_id must be an integer".into()))?,
+            name: string_arg(&args, "ore_name")?.into(),
+            category: ResourceCategory::AsteroidOre,
+            unit_volume: CubicMetres(decimal("unit_volume_m3")?),
+            portion_size: 1,
+            compressed: None,
+            reprocessing: vec![],
+        };
+        let plan = eventually_mining::plan_session(&PlanInput {
+            duration: Seconds(duration),
+            travel: Seconds(
+                args.get("travel_seconds")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            ),
+            unload: Seconds(
+                args.get("unload_seconds")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            ),
+            uptime: Percent(decimal("uptime_percent")?),
+            hold: CubicMetres(decimal("hold_m3")?),
+            yield_per_minute: CubicMetres(decimal("yield_m3_per_minute")?),
+            ores: vec![OreMix {
+                ore,
+                fraction: Percent(Decimal::ONE_HUNDRED),
+                unit_price: Isk(decimal("unit_price_isk")?),
+            }],
+            sales_tax: Percent(
+                args.get("sales_tax_percent")
+                    .and_then(Value::as_f64)
+                    .and_then(Decimal::from_f64_retain)
+                    .unwrap_or_default(),
+            ),
+            facility_fee: Percent(Decimal::ZERO),
+        })
+        .map_err(|e| McpError::Invalid(e.to_string()))?;
+        let mut e = env(
+            json!({"mined_volume_m3":plan.mined_volume.0,"ores":plan.ores.into_iter().map(|x|json!({"type_id":x.type_id,"name":x.name,"quantity":x.quantity,"volume_m3":x.volume.0,"gross_isk":x.gross.0})).collect::<Vec<_>>(),"mining_seconds":plan.mining_time.0,"unloading_trips":plan.unloading_trips,"gross_isk":plan.gross.0,"net_isk":plan.net.0,"isk_per_hour":plan.isk_per_hour.0,"assumptions":plan.assumptions}),
+            "deterministic mining engine",
+        );
+        e.warnings.push("prices and fitting/yield inputs are caller-supplied; no live resource availability is inferred".into());
+        Ok(e)
+    }
 }
 
 fn env(data: Value, source: &'static str) -> Envelope {
@@ -374,6 +704,9 @@ fn id_arg(v: &Value) -> Result<i64, McpError> {
 fn universe_error(e: eventually_universe::Error) -> McpError {
     McpError::Unavailable(e.to_string())
 }
+fn storage_error(e: eventually_storage::StorageError) -> McpError {
+    McpError::Unavailable(e.to_string())
+}
 fn tool_schema(name: &str) -> Value {
     let props = match name {
         "search_universe" => {
@@ -383,10 +716,57 @@ fn tool_schema(name: &str) -> Value {
         | "skill_requirements" | "mission_summary" | "mission_objectives" => {
             json!({"id":{"type":"integer","minimum":1}})
         }
+        "route_calculate" => {
+            json!({"origin_id":{"type":"integer"},"destination_id":{"type":"integer"},"maximum_jumps":{"type":"integer","minimum":1},"highsec_only":{"type":"boolean"}})
+        }
+        "nearby_systems" => {
+            json!({"origin_id":{"type":"integer"},"jumps":{"type":"integer","minimum":1,"maximum":20}})
+        }
+        "system_intelligence" => json!({"id":{"type":"integer","minimum":1}}),
+        "mining_plan" => {
+            json!({"duration_seconds":{"type":"integer","minimum":1},"travel_seconds":{"type":"integer","minimum":0},"unload_seconds":{"type":"integer","minimum":0},"uptime_percent":{"type":"number"},"hold_m3":{"type":"number"},"yield_m3_per_minute":{"type":"number"},"ore_type_id":{"type":"integer"},"ore_name":{"type":"string"},"unit_volume_m3":{"type":"number"},"unit_price_isk":{"type":"number"},"sales_tax_percent":{"type":"number"}})
+        }
+        "mining_upgrades" => {
+            json!({"current_hourly_m3":{"type":"number"},"current_multiplier":{"type":"number"},"proposed_multiplier":{"type":"number"},"isk_per_m3":{"type":"number"},"cost_isk":{"type":"number"},"skills_met":{"type":"boolean"}})
+        }
+        "history_summary"
+        | "wallet_history"
+        | "mining_history"
+        | "skill_history"
+        | "activity_sessions"
+        | "career_events"
+        | "character_summary"
+        | "character_wallet_summary"
+        | "character_skills" => json!({"days":{"type":"integer","minimum":1,"maximum":3650}}),
         _ => json!({}),
     };
     let required = if name == "search_universe" {
         json!(["query"])
+    } else if name == "route_calculate" {
+        json!(["origin_id", "destination_id"])
+    } else if name == "nearby_systems" {
+        json!(["origin_id"])
+    } else if name == "system_intelligence" {
+        json!(["id"])
+    } else if name == "mining_plan" {
+        json!([
+            "duration_seconds",
+            "uptime_percent",
+            "hold_m3",
+            "yield_m3_per_minute",
+            "ore_type_id",
+            "ore_name",
+            "unit_volume_m3",
+            "unit_price_isk"
+        ])
+    } else if name == "mining_upgrades" {
+        json!([
+            "current_hourly_m3",
+            "current_multiplier",
+            "proposed_multiplier",
+            "isk_per_m3",
+            "cost_isk"
+        ])
     } else if name.starts_with("inspect_") || name == "skill_requirements" {
         json!(["id"])
     } else {
@@ -489,5 +869,37 @@ mod tests {
             s.call("search_universe", json!({"query":""})).await,
             Err(McpError::Unavailable(_)) | Err(McpError::Invalid(_))
         ));
+    }
+    #[tokio::test]
+    async fn private_history_requires_capability_and_character() {
+        let storage = Storage::memory().await.unwrap();
+        let mut config = ServerConfig::default();
+        config.capabilities.insert(Capability::PrivateHistory);
+        let server = ToolServer::new(None, Some(storage.clone()), config.clone());
+        assert!(matches!(
+            server.call("history_summary", json!({})).await,
+            Err(McpError::Permission(_))
+        ));
+        config.character_id = Some(7);
+        let server = ToolServer::new(None, Some(storage), config);
+        let result = server
+            .call("history_summary", json!({"days":30}))
+            .await
+            .unwrap();
+        assert_eq!(result.completeness, "observed_samples_only");
+    }
+    #[test]
+    fn analytical_registry_has_no_writes() {
+        let mut config = ServerConfig::default();
+        config.capabilities.insert(Capability::PrivateHistory);
+        config.character_id = Some(7);
+        let names = ToolServer::new(None, None, config).tool_names();
+        assert!(names.contains(&"route_calculate"));
+        assert!(names.contains(&"history_summary"));
+        assert!(
+            !names.iter().any(|name| name.contains("start")
+                || name.contains("stop")
+                || name.contains("write"))
+        );
     }
 }

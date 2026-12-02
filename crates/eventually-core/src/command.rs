@@ -62,6 +62,10 @@ pub enum Command {
     Waypoint(WaypointCommand),
     Bookmark(BookmarkCommand),
     Doctor(Option<String>),
+    Log(Vec<String>),
+    History(Vec<String>),
+    Session(Vec<String>),
+    Stats(Vec<String>),
     Quit,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,6 +267,22 @@ impl CommandRegistry {
                 }
                 Command::Doctor(scope)
             }
+            "log" => {
+                if args.len() == 1 {
+                    Command::Navigate(Page::History)
+                } else {
+                    Command::Log(args[1..].to_vec())
+                }
+            }
+            "history" => {
+                if args.len() == 1 {
+                    Command::Navigate(Page::History)
+                } else {
+                    Command::History(args[1..].to_vec())
+                }
+            }
+            "session" => Command::Session(args.get(1..).unwrap_or_default().to_vec()),
+            "stats" => Command::Stats(args.get(1..).unwrap_or_default().to_vec()),
             "fit" => Command::Navigate(Page::Fittings),
             "skills" => Command::Navigate(Page::Skills),
             "wallet" => Command::Navigate(Page::Wallet),
@@ -883,6 +903,22 @@ mod tests {
         assert_eq!(
             r.parse(":goal remove confirm").unwrap().command,
             Command::Goal(GoalCommand::Remove { confirmed: true })
+        );
+    }
+    #[test]
+    fn history_and_session_commands_preserve_arguments() {
+        let mut r = CommandRegistry::default();
+        assert_eq!(
+            r.parse(":history wallet --period 30d").unwrap().command,
+            Command::History(vec!["wallet".into(), "--period".into(), "30d".into()])
+        );
+        assert_eq!(
+            r.parse(":session start mining").unwrap().command,
+            Command::Session(vec!["start".into(), "mining".into()])
+        );
+        assert_eq!(
+            r.parse(":log").unwrap().command,
+            Command::Navigate(Page::History)
         );
     }
 }

@@ -23,6 +23,8 @@ eventually-universe = { path = "../eventually-universe" }
 eventually-mining = { path = "../eventually-mining" }
 eventually-market = { path = "../eventually-market" }
 eventually-navigation = { path = "../eventually-navigation" }
+eventually-history = { path = "../eventually-history" }
+serde_json.workspace = true
 eventually-mcp = { path = "../eventually-mcp" }
 rust_decimal.workspace = true
 tokio.workspace = true

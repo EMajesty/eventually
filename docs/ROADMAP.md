@@ -20,8 +20,9 @@ M008 adds character-partitioned local mission records, multiline briefings, manu
   history, operational context and readiness diagnostics.
 - M008: mission and progression assistance.
 - M009: bounded read-only AI tools, optional local stdio MCP, and persistent
-  character-partitioned conversation records (current).
-- M010: historical analytics and opportunity optimization.
+  character-partitioned conversation records.
+- M010: historical observations, captain's log, career analytics and expanded
+  read-only analytical MCP coverage (current).
 
 M001 through M008 are implemented. Later milestones must preserve the advisory-only
 boundary and must not automate gameplay or inspect client memory.

@@ -16,7 +16,13 @@ The implemented public tools are `capabilities`, `data_status`,
 `search_universe`, `inspect_item`, `inspect_ship`, `inspect_skill`,
 `inspect_system`, `inspect_agent`, and `skill_requirements`. The implemented
 private subsets are `mission_summary`, `mission_objectives`, and
-`goal_progress`. Tools lacking an actual shared service are not advertised.
+`goal_progress`. M010 adds actual cached/local service paths for
+`route_calculate`, `nearby_systems`, `system_intelligence`,
+`mining_plan`, `mining_upgrades`,
+`character_summary`, `character_wallet_summary`, `character_skills`,
+`wallet_history`, `mining_history`, `skill_history`, `history_summary`,
+`activity_sessions`, and `career_events`. Tools lacking an actual shared
+service are not advertised.
 
 Results contain `data`, `source`, `observation_timestamp`, `freshness`,
 `completeness`, `assumptions`, `warnings`, `unsupported`, and stable IDs inside
@@ -39,11 +45,12 @@ The `[mcp]` table supports `enabled`, optional `executable`,
 `private_capabilities`, `max_tool_calls`, `max_concurrent_tools`,
 `max_result_bytes`, `max_search_results`, `tool_timeout_seconds`, and
 `conversation_retention_days`. Private names are `private-skills`,
-`private-wallet`, `private-mining`, `private-missions`, and `private-goals`.
+`private-wallet`, `private-mining`, `private-missions`, `private-goals`, and
+`private-history`.
 Defaults are 12 calls, two concurrent calls, 32 KiB results, 20 search results,
 and 15 seconds per tool.
 
 Codex receives per-invocation configuration; EVENTUALLY never edits global
-Codex configuration. Known limitation: this first registry exposes only
-services with reliable shared implementations. Dynamic ESI analytical tools
-remain partial, and real Codex MCP smoke tests are opt-in.
+Codex configuration. Network-refreshing market scans remain intentionally
+unexposed from the subprocess; cached/local analytical coverage is preferred,
+and real Codex MCP smoke tests are opt-in.
