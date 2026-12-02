@@ -19,7 +19,9 @@ eventually-core = { path = "../eventually-core" }
 eventually-esi = { path = "../eventually-esi" }
 eventually-storage = { path = "../eventually-storage" }
 eventually-tui = { path = "../eventually-tui" }
+eventually-universe = { path = "../eventually-universe" }
 tokio.workspace = true
+tokio-util.workspace = true
 url.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

@@ -5,6 +5,7 @@ members = [
   "crates/eventually-auth",
   "crates/eventually-esi",
   "crates/eventually-storage",
+  "crates/eventually-universe",
   "crates/eventually-tui",
   "crates/eventually-cli",
 ]
@@ -18,6 +19,7 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 anyhow = "1.0"
+async-compression = { version = "0.4", features = ["tokio", "gzip"] }
 async-trait = "0.1"
 base64 = "0.22"
 clap = { version = "4.5", features = ["derive"] }
@@ -44,6 +46,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-width = "0.2"
 url = "2.5"
 webbrowser = "1.0"
+strsim = "0.11"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

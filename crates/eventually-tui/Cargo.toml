@@ -12,6 +12,7 @@ eventually-auth = { path = "../eventually-auth" }
 eventually-core = { path = "../eventually-core" }
 eventually-esi = { path = "../eventually-esi" }
 eventually-storage = { path = "../eventually-storage" }
+eventually-universe = { path = "../eventually-universe" }
 futures.workspace = true
 ratatui.workspace = true
 tokio.workspace = true

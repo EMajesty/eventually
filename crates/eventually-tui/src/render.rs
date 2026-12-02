@@ -62,6 +62,8 @@ fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         Page::Wallet => wallet(frame, area, app, class),
         Page::Skills => skills(frame, area, app, class),
         Page::Mining => mining(frame, area, app, class),
+        Page::Items => item_intelligence(frame, area, app, class),
+        Page::StaticData => static_data(frame, area, app),
         Page::Help => frame.render_widget(Paragraph::new(
             "NORMAL  j/k move · gg/G ends · Ctrl+d/u half page\n        h/l or Tab panels · / search · : command\n        Space leader · ? help · Esc normal\n\nCOMMAND :ask <prompt> · :research <prompt> · :ai cancel\n        :dashboard · :market · :mining · :intel · :route\n        :fit · :skills · :wallet · :missions · :q"
         ).wrap(Wrap { trim: false }).scroll((app.state.scroll, 0)), area),
@@ -69,6 +71,78 @@ fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
             "{}\n\nNot yet implemented. No live data is shown.", page.title()
         )).block(panel_block(page.title(), true, app)).wrap(Wrap { trim: false }), area),
     }
+}
+
+fn static_data(frame: &mut Frame, area: Rect, app: &App) {
+    frame.render_widget(Paragraph::new(format!("OFFICIAL STATIC DATA EXPORT\n\n{}\n\n:sde check    Check for an update\n:sde install  Download and install\n:sde update   Build and activate an update\n:sde cancel   Cancel safely\n\nDownloads are manual. The previous database remains active until a replacement passes validation.", app.sde_status)).block(panel_block("SDE management", true, app)).wrap(Wrap { trim: false }), area);
+}
+
+fn item_intelligence(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let Some(item) = &app.static_item else {
+        frame.render_widget(Paragraph::new("Search the installed SDE with :item <name>, :ship <name>, or :skill <name>.\n\nInstall data first with :sde install.").block(panel_block("Item search", true, app)).wrap(Wrap { trim: false }), area);
+        return;
+    };
+    let details = format!(
+        "{}\nID {} · {} / {}\nVolume {} m³ · packaged {} m³\nMass {} kg · portion {}\n\n{}",
+        item.name,
+        item.id,
+        item.category_name.as_deref().unwrap_or("Unknown category"),
+        item.group_name.as_deref().unwrap_or("Unknown group"),
+        item.volume.map_or_else(|| "—".into(), |x| x.to_string()),
+        item.packaged_volume
+            .map_or_else(|| "—".into(), |x| x.to_string()),
+        item.mass.map_or_else(|| "—".into(), |x| x.to_string()),
+        item.portion_size,
+        item.description
+    );
+    let mut attrs = app
+        .static_attributes
+        .iter()
+        .take(24)
+        .map(|a| format!("{}  {}", a.display_name, a.value))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !app.static_requirements.is_empty() {
+        attrs.push_str("\n\nSKILL REQUIREMENTS\n");
+        attrs.push_str(
+            &app.static_requirements
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{} {} · trained {} · {}",
+                        r.skill_name,
+                        r.required_level,
+                        r.trained_level,
+                        if r.satisfied { "met" } else { "missing" }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    let horizontal = class != LayoutClass::Compact;
+    let panels = if horizontal {
+        Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).split(area)
+    } else {
+        Layout::vertical([Constraint::Percentage(60), Constraint::Percentage(40)]).split(area)
+    };
+    frame.render_widget(
+        Paragraph::new(details)
+            .block(panel_block("Item", app.state.panel == 0, app))
+            .wrap(Wrap { trim: false })
+            .scroll((app.state.scroll, 0)),
+        panels[0],
+    );
+    frame.render_widget(
+        Paragraph::new(attrs)
+            .block(panel_block(
+                "Relevant attributes",
+                app.state.panel == 1,
+                app,
+            ))
+            .wrap(Wrap { trim: false }),
+        panels[1],
+    );
 }
 
 fn advisor(frame: &mut Frame, area: Rect, app: &App) {
@@ -711,7 +785,7 @@ fn leader(frame: &mut Frame, area: Rect) {
     };
     frame.render_widget(Clear, popup);
     frame.render_widget(Paragraph::new(
-        "d Dashboard   m Market\nn Mining      i Intelligence\nr Navigation  f Fittings\ns Skills      w Wallet\nq Missions    a AI advisor\nc Characters  ? Help"
+        "d Dashboard   m Market\nn Mining      i Intelligence\nr Navigation  f Fittings\ns Skills      w Wallet\nq Missions    a AI advisor\nc Characters  e Items\nu Static data ? Help"
     ).block(Block::default().borders(Borders::ALL).title(" leader ")).wrap(Wrap { trim: false }), popup);
 }
 
@@ -752,6 +826,35 @@ mod tests {
             (160, 50),
         ] {
             draw(w, h);
+        }
+    }
+
+    #[test]
+    fn static_item_renders_across_layouts() {
+        for (w, h) in [(32, 20), (40, 60), (60, 80), (100, 60), (160, 50)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let mut app = App::new(
+                AppState::new(Page::Items, true),
+                InputEngine::default(),
+                Arc::new(MockBackend),
+            );
+            app.static_item = Some(eventually_universe::Item {
+                id: 587,
+                name: "An exceptionally long Rifter name that must wrap".into(),
+                description: "Official static description ".repeat(20),
+                group_id: 25,
+                group_name: Some("Frigate".into()),
+                category_id: Some(6),
+                category_name: Some("Ship".into()),
+                market_group_id: None,
+                volume: Some(27289.0),
+                packaged_volume: Some(2500.0),
+                mass: Some(1067000.0),
+                portion_size: 1,
+                published: true,
+            });
+            terminal.draw(|frame| render(frame, &app)).unwrap();
         }
     }
 

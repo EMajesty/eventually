@@ -858,7 +858,9 @@ dependencies = [
  "eventually-esi",
  "eventually-storage",
  "eventually-tui",
+ "eventually-universe",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -915,12 +917,31 @@ dependencies = [
  "eventually-core",
  "eventually-esi",
  "eventually-storage",
+ "eventually-universe",
  "futures",
  "ratatui",
  "tokio",
  "tokio-util",
  "tracing",
  "unicode-width",
+]
+
+[[package]]
+name = "eventually-universe"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "strsim",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
 ]
 
 [[package]]

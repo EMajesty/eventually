@@ -15,11 +15,13 @@ pub enum Page {
     Missions,
     Advisor,
     Characters,
+    Items,
+    StaticData,
     Help,
 }
 
 impl Page {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Dashboard,
         Self::Market,
         Self::Mining,
@@ -31,6 +33,8 @@ impl Page {
         Self::Missions,
         Self::Advisor,
         Self::Characters,
+        Self::Items,
+        Self::StaticData,
     ];
     pub const fn title(self) -> &'static str {
         match self {
@@ -45,6 +49,8 @@ impl Page {
             Self::Missions => "Missions",
             Self::Advisor => "AI advisor",
             Self::Characters => "Characters",
+            Self::Items => "Item intelligence",
+            Self::StaticData => "Static data",
             Self::Help => "Help",
         }
     }
@@ -118,6 +124,7 @@ pub struct CharacterDataState {
     pub wallet_balance: Option<f64>,
     pub online: Option<bool>,
     pub total_sp: Option<i64>,
+    pub trained_skills: Vec<(i64, i32)>,
     pub skill_queue: Vec<(i64, i32, Option<String>)>,
     pub mining: Vec<(String, i64, i64, i64)>,
     pub last_sync: Option<i64>,

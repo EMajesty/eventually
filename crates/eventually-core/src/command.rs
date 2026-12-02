@@ -35,6 +35,15 @@ pub enum Command {
     AuthStatus,
     AuthScopes,
     AuthRenew,
+    SdeStatus,
+    SdeCheck,
+    SdeInstall,
+    SdeUpdate,
+    SdeCancel,
+    Item(String),
+    Ship(String),
+    Skill(String),
+    Agent(String),
     Quit,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +169,30 @@ impl CommandRegistry {
                     ));
                 }
             },
+            "sde" => match args.get(1).map(String::as_str) {
+                Some("status") => Command::SdeStatus,
+                Some("check") => Command::SdeCheck,
+                Some("install") => Command::SdeInstall,
+                Some("update") => Command::SdeUpdate,
+                Some("cancel") => Command::SdeCancel,
+                _ => {
+                    return Err(CommandError::Invalid(
+                        "sde expects status, check, install, update, or cancel".into(),
+                    ));
+                }
+            },
+            "item" | "ship" | "skill" | "agent" => {
+                let value = rest();
+                if value.is_empty() {
+                    return Err(CommandError::Invalid(format!("{name} requires a name")));
+                }
+                match name.as_str() {
+                    "item" => Command::Item(value),
+                    "ship" => Command::Ship(value),
+                    "skill" => Command::Skill(value),
+                    _ => Command::Agent(value),
+                }
+            }
             "q" | "quit" => Command::Quit,
             _ => return Err(CommandError::Unknown(name.clone())),
         };
@@ -174,7 +207,7 @@ impl CommandRegistry {
     }
     #[must_use]
     pub fn complete(&self, input: &str) -> Vec<String> {
-        const NAMES: [&str; 38] = [
+        const NAMES: [&str; 47] = [
             "help",
             "dashboard",
             "market",
@@ -213,6 +246,15 @@ impl CommandRegistry {
             "auth status",
             "auth scopes",
             "auth renew",
+            "sde status",
+            "sde check",
+            "sde install",
+            "sde update",
+            "sde cancel",
+            "item",
+            "ship",
+            "skill",
+            "agent",
         ];
         let s = input.trim_start_matches(':');
         NAMES
@@ -330,5 +372,19 @@ mod tests {
             Command::CacheClear { confirmed: true }
         );
         assert!(r.parse(":region").is_err());
+    }
+    #[test]
+    fn static_data_commands_validate() {
+        let mut r = CommandRegistry::default();
+        assert_eq!(
+            r.parse(":sde install").unwrap().command,
+            Command::SdeInstall
+        );
+        assert_eq!(
+            r.parse(":ship 'Republic Fleet Firetail'").unwrap().command,
+            Command::Ship("Republic Fleet Firetail".into())
+        );
+        assert!(r.parse(":item").is_err());
+        assert!(r.complete(":sde ").contains(&":sde status".into()));
     }
 }

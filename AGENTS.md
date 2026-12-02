@@ -14,6 +14,8 @@ inspection, automated game input, credential capture, or secret logging.
 - eventually-storage: SQLite migrations, cache, and persistent settings.
 - eventually-auth: native SSO, verified tokens, refresh, callback handling,
   and credential abstractions. It must not depend on the TUI.
+- eventually-universe: official SDE lifecycle, replaceable static SQLite
+  database, typed offline queries, search, skill traversal, and universe graph.
 - Keep the flow unidirectional: input → action → state/effect → event.
 - Rendering performs no I/O. Every async operation reports completion or error.
 - Use bounded channels/buffers and make dependencies injectable.
@@ -28,6 +30,9 @@ inspection, automated game input, credential capture, or secret logging.
 - Review compatibility changes against official ESI/OpenAPI documentation and
   send the configured compatibility date on every request. Current static
   universe records come from official SDE HTTP, not retired ESI routes.
+- Resolve SDE `latest` once, use the immutable release, build beside the live
+  database, validate, and atomically activate. Never mutate the live universe
+  database during import or download a full release at startup.
 - Demo mode and CI remain network-free. Use loopback transports, synthetic
   schema-shaped fixtures, and temporary/in-memory SQLite for tests.
 - Preserve valid stale cache payloads on refresh failure. Never interpret a

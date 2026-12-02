@@ -12,6 +12,14 @@ the tolerant external protocol boundary and interchangeable asynchronous
 backends. eventually-tui coordinates effects and renders state without I/O.
 eventually-cli composes the binary and implements headless commands.
 
+eventually-universe owns current SDE manifest discovery, bounded streaming
+JSONL import, schema-versioned static storage, local search, typed entity and
+industry queries, skill traversal, and the stargate graph. Its replaceable
+SQLite file is distinct from dynamic ESI cache and credentials. Imports build
+and validate a temporary sibling before atomic activation, so readers keep the
+last known-good release on cancellation or failure. It does not depend on
+Ratatui or application state and never loads the full database into memory.
+
 eventually-auth owns discovery, PKCE/state generation, the one-shot loopback
 callback, token exchange, cryptographic JWT verification, refresh
 single-flight, and credential-store interfaces. Secrets never enter core
@@ -79,5 +87,7 @@ M003 adds asynchronous SSO and character effects. Shared titled panel blocks
 integrate borders, padding, freshness/activity titles, and focus styling in all
 layout classes. Resizing changes arrangement only; semantic panel focus and
 authorization tasks remain intact. Private AI context is opt-in and excludes
-credentials by construction. Full SDE ingestion, analytics engines, and game
+credentials by construction. M004 adds an independent SDE effect/event path;
+its progress updates do not reset page focus or block ESI and AI work. Static
+context is bounded and explicitly labeled. Analytics engines and game
 automation remain intentionally absent.

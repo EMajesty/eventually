@@ -5,6 +5,9 @@ use eventually_core::{
     Key, Mode, Page, ThemeConfig,
 };
 use eventually_esi::{DataSource, EsiClient, models::RoutePreference};
+use eventually_universe::{
+    Attribute, EntityKind, Item, Progress, RequirementStatus, SdeManager, UniverseDb,
+};
 use futures::FutureExt;
 use std::{
     sync::Arc,
@@ -87,6 +90,12 @@ enum AuthEvent {
     Removed(i64),
     Failed(String),
 }
+enum UniverseEvent {
+    Found(Item, Vec<Attribute>, Vec<RequirementStatus>),
+    Status(String),
+    Installed(UniverseDb, String),
+    Failed(String),
+}
 
 pub struct App {
     pub state: AppState,
@@ -102,6 +111,10 @@ pub struct App {
     pub palette: Palette,
     pub backend_name: &'static str,
     pub advisor_follow_tail: bool,
+    pub static_item: Option<Item>,
+    pub static_attributes: Vec<Attribute>,
+    pub static_requirements: Vec<RequirementStatus>,
+    pub sde_status: String,
     auth: Option<AuthClient>,
     credentials: Option<Arc<dyn CredentialStore>>,
     auth_tx: mpsc::Sender<AuthEvent>,
@@ -112,8 +125,15 @@ pub struct App {
     esi_tx: mpsc::Sender<EsiEvent>,
     esi_rx: mpsc::Receiver<EsiEvent>,
     esi_tasks: Vec<JoinHandle<()>>,
+    universe: Option<UniverseDb>,
+    sde_manager: Option<SdeManager>,
+    universe_tx: mpsc::Sender<UniverseEvent>,
+    universe_rx: mpsc::Receiver<UniverseEvent>,
+    sde_cancel: Option<CancellationToken>,
     context_enabled: bool,
     context_max_bytes: usize,
+    static_context_enabled: bool,
+    static_context_max_bytes: usize,
     backend: Arc<dyn AiBackend>,
     events_tx: mpsc::Sender<AiEvent>,
     pub events_rx: mpsc::Receiver<AiEvent>,
@@ -128,6 +148,7 @@ impl App {
         let (events_tx, events_rx) = mpsc::channel(128);
         let (esi_tx, esi_rx) = mpsc::channel(64);
         let (auth_tx, auth_rx) = mpsc::channel(8);
+        let (universe_tx, universe_rx) = mpsc::channel(32);
         let backend_name = backend.name();
         Self {
             state,
@@ -148,6 +169,10 @@ impl App {
             },
             backend_name,
             advisor_follow_tail: true,
+            static_item: None,
+            static_attributes: vec![],
+            static_requirements: vec![],
+            sde_status: "not installed".into(),
             auth: None,
             credentials: None,
             auth_tx,
@@ -158,8 +183,15 @@ impl App {
             esi_tx,
             esi_rx,
             esi_tasks: Vec::new(),
+            universe: None,
+            sde_manager: None,
+            universe_tx,
+            universe_rx,
+            sde_cancel: None,
             context_enabled: true,
             context_max_bytes: 4096,
+            static_context_enabled: true,
+            static_context_max_bytes: 4096,
             backend,
             events_tx,
             events_rx,
@@ -167,6 +199,24 @@ impl App {
             task: None,
             quit: false,
         }
+    }
+
+    #[must_use]
+    pub fn with_universe(mut self, db: UniverseDb) -> Self {
+        self.universe = Some(db);
+        self.sde_status = "installed · offline queries ready".into();
+        self
+    }
+    #[must_use]
+    pub fn with_static_context(mut self, enabled: bool, max_bytes: usize) -> Self {
+        self.static_context_enabled = enabled;
+        self.static_context_max_bytes = max_bytes;
+        self
+    }
+    #[must_use]
+    pub fn with_sde_manager(mut self, manager: SdeManager) -> Self {
+        self.sde_manager = Some(manager);
+        self
     }
 
     #[must_use]
@@ -374,6 +424,24 @@ impl App {
                     self.state.status = "reauthorization starts a new consent flow".into();
                     self.start_login();
                 }
+                Command::SdeStatus => {
+                    self.state.navigate(Page::StaticData);
+                    self.report_sde_status();
+                }
+                Command::SdeCheck => self.check_sde(),
+                Command::SdeInstall | Command::SdeUpdate => self.install_sde(),
+                Command::SdeCancel => {
+                    if let Some(c) = self.sde_cancel.take() {
+                        c.cancel();
+                        self.sde_status = "cancelled · previous database preserved".into()
+                    } else {
+                        self.state.status = "no SDE import running".into()
+                    }
+                }
+                Command::Item(name) => self.find_static(name, None),
+                Command::Ship(name) => self.find_static(name, Some(EntityKind::Ship)),
+                Command::Skill(name) => self.find_static(name, Some(EntityKind::Skill)),
+                Command::Agent(name) => self.find_static(name, Some(EntityKind::Agent)),
                 Command::System(name) => match name.as_deref() {
                     Some("info") | None => self.refresh_selected_system(true),
                     Some(name) => self.select_system(name.to_owned()),
@@ -414,6 +482,158 @@ impl App {
                 Command::Quit => self.quit = true,
             },
             Err(error) => self.state.error = Some(error.to_string()),
+        }
+    }
+
+    fn report_sde_status(&mut self) {
+        let Some(db) = self.universe.clone() else {
+            self.state.status = "SDE not installed · run :sde install".into();
+            return;
+        };
+        let tx = self.universe_tx.clone();
+        let trained = std::collections::HashMap::from_iter(
+            self.state.character.trained_skills.iter().copied(),
+        );
+        tokio::spawn(async move {
+            let e = match db.info().await {
+                Ok(i) => UniverseEvent::Status(format!(
+                    "installed {} · build {} · {} tables · {} MiB",
+                    i.release,
+                    i.build_number,
+                    i.table_count,
+                    i.database_size_bytes / 1_048_576
+                )),
+                Err(e) => UniverseEvent::Failed(e.to_string()),
+            };
+            let _ = tx.send(e).await;
+        });
+    }
+    fn check_sde(&mut self) {
+        let Some(manager) = self.sde_manager.clone() else {
+            self.state.error = Some("SDE manager unavailable in demo mode".into());
+            return;
+        };
+        self.state.navigate(Page::StaticData);
+        self.sde_status = "checking official manifest…".into();
+        let tx = self.universe_tx.clone();
+        tokio::spawn(async move {
+            let e = match manager.discover().await {
+                Ok(m) => UniverseEvent::Status(format!(
+                    "available {} · build {}",
+                    m.release, m.build_number
+                )),
+                Err(e) => UniverseEvent::Failed(e.to_string()),
+            };
+            let _ = tx.send(e).await;
+        });
+    }
+    fn install_sde(&mut self) {
+        let Some(manager) = self.sde_manager.clone() else {
+            self.state.error = Some("SDE manager unavailable in demo mode".into());
+            return;
+        };
+        if self.sde_cancel.is_some() {
+            self.state.status = "SDE import already running".into();
+            return;
+        }
+        self.state.navigate(Page::StaticData);
+        let cancel = CancellationToken::new();
+        self.sde_cancel = Some(cancel.clone());
+        let tx = self.universe_tx.clone();
+        tokio::spawn(async move {
+            let progress_tx = tx.clone();
+            let result = manager
+                .install(cancel, move |p| {
+                    let _ = progress_tx.try_send(UniverseEvent::Status(match p {
+                        Progress::Discovering => "discovering release".into(),
+                        Progress::Downloading {
+                            table,
+                            completed,
+                            total,
+                            bytes,
+                        } => format!("downloading {table} · {completed}/{total} · {bytes} bytes"),
+                        Progress::Importing {
+                            table,
+                            completed,
+                            total,
+                        } => format!("importing {table} · {completed}/{total}"),
+                        Progress::Validating => "validating replacement database".into(),
+                        Progress::Activating => "activating replacement database".into(),
+                        Progress::Complete { release } => format!("installed {release}"),
+                    }));
+                })
+                .await;
+            let e = match result {
+                Ok(i) => match UniverseDb::open(
+                    eventually_core::Config::universe_database_path().unwrap_or_default(),
+                )
+                .await
+                {
+                    Ok(db) => UniverseEvent::Installed(db, i.release),
+                    Err(e) => UniverseEvent::Failed(e.to_string()),
+                },
+                Err(e) => UniverseEvent::Failed(e.to_string()),
+            };
+            let _ = tx.send(e).await;
+        });
+    }
+    fn find_static(&mut self, name: String, kind: Option<EntityKind>) {
+        let Some(db) = self.universe.clone() else {
+            self.state.error = Some("static database not installed; run :sde install".into());
+            return;
+        };
+        let tx = self.universe_tx.clone();
+        tokio::spawn(async move {
+            let e = async {
+                let found = db
+                    .search(&name, 25)
+                    .await?
+                    .into_iter()
+                    .find(|x| kind.is_none_or(|k| x.kind == k))
+                    .ok_or_else(|| {
+                        eventually_universe::Error::Invalid(format!("'{name}' not found"))
+                    })?;
+                let item = db.item(found.id).await?.ok_or_else(|| {
+                    eventually_universe::Error::Invalid("entity has no item detail".into())
+                })?;
+                let attrs = db.attributes(item.id).await?;
+                let requirements = db.evaluate_requirements(item.id, &trained).await?;
+                Ok::<_, eventually_universe::Error>((item, attrs, requirements))
+            }
+            .await;
+            let _ = tx
+                .send(match e {
+                    Ok((i, a, r)) => UniverseEvent::Found(i, a, r),
+                    Err(e) => UniverseEvent::Failed(e.to_string()),
+                })
+                .await;
+        });
+    }
+
+    pub fn drain_universe(&mut self) {
+        while let Ok(event) = self.universe_rx.try_recv() {
+            match event {
+                UniverseEvent::Found(item, attrs, requirements) => {
+                    self.static_attributes = attrs;
+                    self.static_requirements = requirements;
+                    self.state.status = format!("static item selected: {}", item.name);
+                    self.static_item = Some(item);
+                    self.state.navigate(Page::Items)
+                }
+                UniverseEvent::Status(s) => {
+                    self.sde_status = s.clone();
+                    self.state.status = s
+                }
+                UniverseEvent::Installed(db, release) => {
+                    self.universe = Some(db);
+                    self.sde_cancel = None;
+                    self.sde_status = format!("installed {release} · offline queries ready")
+                }
+                UniverseEvent::Failed(e) => {
+                    self.sde_cancel = None;
+                    self.state.error = Some(e)
+                }
+            }
         }
     }
 
@@ -839,7 +1059,51 @@ impl App {
         if !self.context_enabled || self.state.demo {
             return prompt;
         }
-        let context = build_public_context(&self.state, self.context_max_bytes);
+        let mut context = build_public_context(&self.state, self.context_max_bytes);
+        if self.static_context_enabled
+            && let Some(item) = &self.static_item
+        {
+            let verified = format!(
+                "\nOfficial SDE item: {} (type {}). Group: {}. Volume: {:?} m3. Installed static data; base values, not character-adjusted.\n",
+                item.name,
+                item.id,
+                item.group_name.as_deref().unwrap_or("unknown"),
+                item.volume
+            );
+            let verified = format!("{verified}SDE status: {}\n", self.sde_status);
+            if verified.len() <= self.static_context_max_bytes
+                && context.len() + verified.len()
+                    <= self.context_max_bytes + self.static_context_max_bytes
+            {
+                context.push_str(&verified);
+            }
+            let requirements = self
+                .static_requirements
+                .iter()
+                .map(|r| {
+                    if self.state.character.private_context_enabled {
+                        format!(
+                            "{} {} (trained {}, {})",
+                            r.skill_name,
+                            r.required_level,
+                            r.trained_level,
+                            if r.satisfied { "met" } else { "missing" }
+                        )
+                    } else {
+                        format!("{} {}", r.skill_name, r.required_level)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let requirements = format!("Official recursive skill requirements: {requirements}\n");
+            if !self.static_requirements.is_empty()
+                && requirements.len() <= self.static_context_max_bytes
+                && context.len() + requirements.len()
+                    <= self.context_max_bytes + self.static_context_max_bytes
+            {
+                context.push_str(&requirements);
+            }
+        }
         if context.is_empty() {
             prompt
         } else {
@@ -1045,6 +1309,15 @@ impl App {
                     self.state.character.solar_system_id = location.map(|x| x.solar_system_id);
                     self.state.character.online = online.map(|x| x.online);
                     self.state.character.wallet_balance = wallet;
+                    self.state.character.trained_skills = skills
+                        .as_ref()
+                        .map(|x| {
+                            x.skills
+                                .iter()
+                                .map(|s| (s.skill_id, s.trained_skill_level))
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     self.state.character.total_sp = skills.map(|x| x.total_sp);
                     self.state.character.skill_queue = queue
                         .into_iter()

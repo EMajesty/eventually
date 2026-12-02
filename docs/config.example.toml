@@ -40,5 +40,11 @@ timeout_seconds = 180
 # Private character facts are never attached to Codex by default.
 private_context_enabled = false
 
+[sde]
+base_url = "https://sde.evetech.net/tranquility/latest/"
+max_line_bytes = 16777216
+context_enabled = true
+context_max_bytes = 4096
+
 [keybindings]
 # "normal.z" = "dashboard"

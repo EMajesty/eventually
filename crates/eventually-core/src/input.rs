@@ -324,6 +324,8 @@ fn leader_entries() -> Vec<(char, Page)> {
         ('q', Page::Missions),
         ('a', Page::Advisor),
         ('c', Page::Characters),
+        ('e', Page::Items),
+        ('u', Page::StaticData),
         ('?', Page::Help),
     ]
 }

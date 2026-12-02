@@ -11,6 +11,7 @@ use eventually_esi::{
 };
 use eventually_storage::Storage;
 use eventually_tui::App;
+use eventually_universe::{EntityKind, SdeManager, UniverseDb};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{mpsc, watch};
 use tracing_subscriber::EnvFilter;
@@ -44,6 +45,26 @@ enum Command {
     System { name: String },
     /// Calculate a public shortest route between named systems.
     Route { origin: String, destination: String },
+    /// Manage the local official static data export.
+    Sde {
+        #[command(subcommand)]
+        action: SdeCommand,
+    },
+    /// Search and inspect a static item.
+    Item { name: String },
+    /// Search and inspect a static ship.
+    Ship { name: String },
+    /// Search and inspect a static skill.
+    Skill { name: String },
+    /// Search for an NPC agent.
+    Agent { name: String },
+}
+#[derive(Debug, Subcommand)]
+enum SdeCommand {
+    Status,
+    Check,
+    Install,
+    Update,
 }
 
 #[tokio::main]
@@ -61,6 +82,11 @@ async fn main() -> Result<()> {
         return match command {
             Command::Ask { prompt } => headless(backend, prompt, PromptPolicy::Ask).await,
             Command::Research { prompt } => headless(backend, prompt, PromptPolicy::Research).await,
+            Command::Sde { action } => headless_sde(&config, action).await,
+            Command::Item { name } => headless_static(name, None).await,
+            Command::Ship { name } => headless_static(name, Some(EntityKind::Ship)).await,
+            Command::Skill { name } => headless_static(name, Some(EntityKind::Skill)).await,
+            Command::Agent { name } => headless_static(name, Some(EntityKind::Agent)).await,
             command => headless_esi(&config, cli.demo, command).await,
         };
     }
@@ -111,9 +137,88 @@ async fn main() -> Result<()> {
             config.esi.context_enabled,
             config.esi.context_max_bytes,
         );
+        if let Ok(db) = UniverseDb::open(Config::universe_database_path()?).await {
+            let installed = db.info().await.ok();
+            app = app
+                .with_universe(db)
+                .with_static_context(config.sde.context_enabled, config.sde.context_max_bytes);
+            if let Some(info) = installed {
+                app.sde_status = format!(
+                    "installed {} · build {} · offline queries ready",
+                    info.release, info.build_number
+                );
+            }
+        }
+        app = app.with_sde_manager(sde_manager(&config)?);
         app.initial_refresh();
     }
     eventually_tui::run(app).await.context("terminal UI")
+}
+
+fn sde_manager(config: &Config) -> Result<SdeManager> {
+    SdeManager::new(
+        url::Url::parse(&config.sde.base_url)?,
+        Config::universe_database_path()?,
+        &config.esi.user_agent,
+    )
+    .map_err(Into::into)
+}
+async fn headless_sde(config: &Config, action: SdeCommand) -> Result<()> {
+    let manager = sde_manager(config)?;
+    match action {
+        SdeCommand::Status => match manager.installed().await? {
+            Some(x) => println!(
+                "installed {} · build {} · {} tables · {} bytes",
+                x.release, x.build_number, x.table_count, x.database_size_bytes
+            ),
+            None => println!("not installed"),
+        },
+        SdeCommand::Check => {
+            let remote = manager.discover().await?;
+            let installed = manager.installed().await?;
+            println!(
+                "available {} · installed {}",
+                remote.release,
+                installed
+                    .map(|x| x.release)
+                    .unwrap_or_else(|| "none".into())
+            );
+        }
+        SdeCommand::Install | SdeCommand::Update => {
+            let info = manager
+                .install(tokio_util::sync::CancellationToken::new(), |p| {
+                    eprintln!("{p:?}")
+                })
+                .await?;
+            println!("installed {} · build {}", info.release, info.build_number);
+        }
+    }
+    Ok(())
+}
+async fn headless_static(name: String, kind: Option<EntityKind>) -> Result<()> {
+    let db = UniverseDb::open(Config::universe_database_path()?).await?;
+    let found = db
+        .search(&name, 20)
+        .await?
+        .into_iter()
+        .find(|x| kind.is_none_or(|k| x.kind == k))
+        .with_context(|| format!("'{name}' not found in installed SDE"))?;
+    if matches!(
+        found.kind,
+        EntityKind::Item | EntityKind::Ship | EntityKind::Skill
+    ) {
+        let item = db.item(found.id).await?.context("item record missing")?;
+        println!(
+            "{} ({}) · {} · volume {:?} m³",
+            item.name,
+            item.id,
+            item.group_name.unwrap_or_else(|| "unknown group".into()),
+            item.volume
+        );
+    } else {
+        println!("{} ({}) · {:?}", found.name, found.id, found.kind);
+    }
+    Ok(())
 }
 
 fn auth_scopes() -> Vec<String> {
@@ -217,7 +322,13 @@ async fn headless_esi(config: &Config, demo: bool, command: Command) -> Result<(
                     .join(" -> ")
             );
         }
-        Command::Ask { .. } | Command::Research { .. } => unreachable!(),
+        Command::Ask { .. }
+        | Command::Research { .. }
+        | Command::Sde { .. }
+        | Command::Item { .. }
+        | Command::Ship { .. }
+        | Command::Skill { .. }
+        | Command::Agent { .. } => unreachable!(),
     }
     Ok(())
 }

@@ -58,6 +58,24 @@ pub struct AuthSettings {
     pub timeout_seconds: u64,
     pub private_context_enabled: bool,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SdeSettings {
+    pub base_url: String,
+    pub max_line_bytes: usize,
+    pub context_enabled: bool,
+    pub context_max_bytes: usize,
+}
+impl Default for SdeSettings {
+    fn default() -> Self {
+        Self {
+            base_url: "https://sde.evetech.net/tranquility/latest/".into(),
+            max_line_bytes: 16 * 1024 * 1024,
+            context_enabled: true,
+            context_max_bytes: 4096,
+        }
+    }
+}
 impl Default for AuthSettings {
     fn default() -> Self {
         Self {
@@ -134,6 +152,7 @@ pub struct Config {
     pub ai: AiConfig,
     pub esi: EsiSettings,
     pub auth: AuthSettings,
+    pub sde: SdeSettings,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -145,6 +164,7 @@ impl Default for Config {
             ai: AiConfig::default(),
             esi: EsiSettings::default(),
             auth: AuthSettings::default(),
+            sde: SdeSettings::default(),
         }
     }
 }
@@ -214,6 +234,11 @@ impl Config {
                 "auth timeout must be positive".into(),
             ));
         }
+        if self.sde.max_line_bytes < 1024 || self.sde.context_max_bytes < 256 {
+            return Err(ConfigError::Validation(
+                "SDE limits are inconsistent".into(),
+            ));
+        }
         Ok(())
     }
     pub fn leader_char(&self) -> char {
@@ -246,6 +271,9 @@ impl Config {
     }
     pub fn credentials_dir() -> Result<PathBuf, ConfigError> {
         Ok(Self::state_dir()?.join("credentials"))
+    }
+    pub fn universe_database_path() -> Result<PathBuf, ConfigError> {
+        Ok(Self::state_dir()?.join("universe.sqlite3"))
     }
 }
 

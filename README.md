@@ -1,8 +1,9 @@
 # EVENTUALLY
 
 EVENTUALLY is a keyboard-driven, advisory EVE Online operations and
-intelligence terminal. M003 adds native EVE SSO, character telemetry, and a
-focus-aware bordered visual system to the cached public ESI foundation. It never automates
+intelligence terminal. M004 adds an offline official static universe database,
+item/ship/skill intelligence, and local graph and industry foundations to the
+authenticated, cached ESI application. It never automates
 gameplay or inspects the game client.
 
 ## Quick start
@@ -55,6 +56,18 @@ Headless public checks:
     cargo run -p eventually-cli -- system Jita
     cargo run -p eventually-cli -- route Jita Tungna
 
+Static data is an explicit, potentially large download and is never fetched at
+startup:
+
+    cargo run -p eventually-cli -- sde check
+    cargo run -p eventually-cli -- sde install
+    cargo run -p eventually-cli -- item "Rifter"
+    cargo run -p eventually-cli -- ship "Venture"
+
+In the TUI use `Space u` for SDE management, `Space e` for item intelligence,
+and `:item`, `:ship`, `:skill`, or `:agent` to inspect installed data. Static
+queries work offline after import. See [SDE](docs/SDE.md) for details.
+
 ## Adaptive terminal layout
 
 The UI classifies actual terminal cells centrally: below 32×20 is TooSmall,
@@ -73,5 +86,6 @@ See [architecture](docs/ARCHITECTURE.md), [keybindings](docs/KEYBINDINGS.md),
 [Codex protocol](docs/CODEX_PROTOCOL.md), and [roadmap](docs/ROADMAP.md).
 Public API and freshness behavior is documented in [ESI](docs/ESI.md).
 SSO registration and credential handling are documented in [AUTH](docs/AUTH.md).
+Static data handling is documented in [SDE](docs/SDE.md).
 
 Licensed under MIT.
