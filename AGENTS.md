@@ -49,6 +49,17 @@ inspection, automated game input, credential capture, or secret logging.
   explicit. A regional indicative order is not station-local execution.
 - Mining calculations remain usable without AI; AI may explain bounded engine
   output but must not replace deterministic calculations.
+- eventually-market: deterministic order execution, trading finance, liquidity,
+  opportunity filtering, and route-compatible basket optimization. It owns no I/O.
+
+## Delivery workflow
+
+- Implement the requested milestone, run formatting, Clippy, tests, and relevant
+  build checks, and fix discovered failures.
+- Commit completed work and push it to the current intended remote branch.
+- Report the commit hash, remote branch, and push result.
+- Never force push, overwrite unrelated user changes, or push a known-broken
+  implementation. If checks or pushing are blocked, report the exact reason.
 
 ## Required checks
 

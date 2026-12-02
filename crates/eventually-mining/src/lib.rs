@@ -715,8 +715,8 @@ impl SessionTracker {
     }
 }
 
-pub fn decimal(value: f64) -> Decimal {
-    Decimal::from_f64(value)
+pub fn decimal(value: impl Into<f64>) -> Decimal {
+    Decimal::from_f64(value.into())
         .unwrap_or_default()
         .round_dp_with_strategy(6, RoundingStrategy::MidpointAwayFromZero)
 }

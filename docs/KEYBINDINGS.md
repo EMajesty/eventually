@@ -51,3 +51,9 @@ Mining: `:mine ores`, `:mine ore <name>`, `:mine profile`,
 `:mine locations --jumps 5`, and `:mine session start|stop|status`.
 The mining workspace uses the shared `j/k`, `gg/G`, panel, resize, and focus
 rules; `Space n` opens it.
+
+Trading: `:trade scan [--budget 5m] [--cargo 400] [--jumps 5] [--highsec]`,
+`:trade station`, `:trade basket`, `:trade inspect`, `:trade history <item>`,
+`:trade orders`, `:trade watch [add|remove <item>]`, `:trade refresh`,
+`:trade cancel`, and `:trade config`. `Space m` is the conflict-free market
+workspace leader binding.

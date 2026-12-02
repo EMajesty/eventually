@@ -127,6 +127,7 @@ pub struct CharacterDataState {
     pub trained_skills: Vec<(i64, i32)>,
     pub skill_queue: Vec<(i64, i32, Option<String>)>,
     pub mining: Vec<(String, i64, i64, i64)>,
+    pub market_orders: Vec<(i64, i64, f64, i64, bool, Option<f64>)>,
     pub last_sync: Option<i64>,
 }
 

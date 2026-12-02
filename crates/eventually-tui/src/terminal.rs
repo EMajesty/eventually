@@ -34,7 +34,7 @@ pub async fn run(mut app: App) -> io::Result<()> {
         {
             tokio::select! {
                 event = reader.next() => if let Some(Ok(event)) = event { handle_event(&mut app, event); },
-                () = tokio::time::sleep(Duration::from_millis(50)) => { app.drain_ai(); app.drain_esi(); app.drain_auth(); app.drain_universe(); app.drain_mining(); },
+                () = tokio::time::sleep(Duration::from_millis(50)) => { app.drain_ai(); app.drain_esi(); app.drain_auth(); app.drain_universe(); app.drain_mining(); app.drain_trading(); },
             }
         } else if let Some(Ok(event)) = reader.next().await {
             handle_event(&mut app, event);
@@ -45,6 +45,7 @@ pub async fn run(mut app: App) -> io::Result<()> {
         app.drain_esi();
         app.drain_universe();
         app.drain_mining();
+        app.drain_trading();
         app.drain_auth();
         terminal.draw(|frame| render(frame, &app))?;
     }

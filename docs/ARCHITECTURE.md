@@ -26,6 +26,11 @@ ore valuation, supported yield mechanics, session planning, processing
 comparisons, ledger aggregation, and upgrade payback deterministic and usable
 without the TUI, network, storage, or AI.
 
+eventually-market is the pure trading domain layer. It reuses M005 decimal unit
+types and owns quantity-aware two-sided execution, fee-aware finance, liquidity
+statistics, opportunity constraints, and route-compatible basket heuristics.
+It has no HTTP, SQLite, application-state, AI, or Ratatui dependency.
+
 eventually-auth owns discovery, PKCE/state generation, the one-shot loopback
 callback, token exchange, cryptographic JWT verification, refresh
 single-flight, and credential-store interfaces. Secrets never enter core
@@ -97,4 +102,6 @@ credentials by construction. M004 adds an independent SDE effect/event path;
 its progress updates do not reset page focus or block ESI and AI work. Static
 context is bounded and explicitly labeled. M005 adds mining effects through a
 bounded event channel; ranking and market requests never run in rendering and
-resize does not restart them. Game automation remains intentionally absent.
+resize does not restart them. M006 trading scans use explicit cancellation and
+bounded type-filtered pagination; watchlists are ordinary persistent state and
+contain no credentials. Game automation remains intentionally absent.

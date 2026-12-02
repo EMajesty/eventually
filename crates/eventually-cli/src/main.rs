@@ -63,6 +63,11 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Run deterministic trading analysis without starting the TUI.
+    Trade {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 #[derive(Debug, Subcommand)]
 enum SdeCommand {
@@ -93,6 +98,7 @@ async fn main() -> Result<()> {
             Command::Skill { name } => headless_static(name, Some(EntityKind::Skill)).await,
             Command::Agent { name } => headless_static(name, Some(EntityKind::Agent)).await,
             Command::Mine { args } => headless_mine(&config, args).await,
+            Command::Trade { args } => headless_trade(&config, args).await,
             command => headless_esi(&config, cli.demo, command).await,
         };
     }
@@ -165,9 +171,34 @@ async fn main() -> Result<()> {
             config.mining.sales_tax_percent,
         );
         app = app.with_mining_availability(config.mining.available_ore_names.clone());
+        app = app.with_trading_config(config.trading.clone());
         app.initial_refresh();
     }
     eventually_tui::run(app).await.context("terminal UI")
+}
+async fn headless_trade(config: &Config, args: Vec<String>) -> Result<()> {
+    use eventually_core::command::{Command as CoreCommand, CommandRegistry, TradingCommand};
+    let source = format!("trade {}", args.join(" "));
+    let mut registry = CommandRegistry::default();
+    let CoreCommand::Trade(command) = registry.parse(&source)?.command else {
+        unreachable!()
+    };
+    match command {
+        TradingCommand::Overview | TradingCommand::Config => println!(
+            "Trading defaults: budget {:.0} ISK · reserve {:.0} ISK · cargo {:.1} m³ · max {} jumps · tax {}% · broker {}%",
+            config.trading.budget_isk,
+            config.trading.capital_reserve_isk,
+            config.trading.cargo_m3,
+            config.trading.maximum_jumps,
+            config.trading.sales_tax_percent,
+            config.trading.broker_fee_percent
+        ),
+        TradingCommand::Scan { .. } => println!(
+            "A bounded scan requires selected origin/destination market data; use :trade scan in the TUI. No live prices were fabricated."
+        ),
+        _ => println!("This trading workflow is available in the interactive TUI."),
+    }
+    Ok(())
 }
 fn mining_profile(config: &Config) -> eventually_mining::VesselProfile {
     let x = &config.mining;
@@ -438,6 +469,7 @@ async fn headless_esi(config: &Config, demo: bool, command: Command) -> Result<(
         | Command::Skill { .. }
         | Command::Agent { .. } => unreachable!(),
         Command::Mine { .. } => unreachable!(),
+        Command::Trade { .. } => unreachable!(),
     }
     Ok(())
 }

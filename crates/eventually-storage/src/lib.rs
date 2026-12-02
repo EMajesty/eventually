@@ -71,6 +71,25 @@ pub struct StoredMiningSession {
 }
 
 impl Storage {
+    pub async fn add_trade_watch(&self, type_id: i64, name: &str) -> Result<(), StorageError> {
+        sqlx::query("INSERT INTO trade_watchlist(type_id,name,added_at) VALUES(?,?,?) ON CONFLICT(type_id) DO UPDATE SET name=excluded.name")
+            .bind(type_id).bind(name).bind(unix_now()).execute(&self.pool).await?;
+        Ok(())
+    }
+    pub async fn remove_trade_watch(&self, type_id: i64) -> Result<(), StorageError> {
+        sqlx::query("DELETE FROM trade_watchlist WHERE type_id=?")
+            .bind(type_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+    pub async fn trade_watchlist(&self) -> Result<Vec<(i64, String)>, StorageError> {
+        Ok(sqlx::query_as::<_, (i64, String)>(
+            "SELECT type_id,name FROM trade_watchlist ORDER BY name COLLATE NOCASE",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
     pub async fn open(path: &Path) -> Result<Self, StorageError> {
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent)
@@ -331,5 +350,17 @@ mod tests {
                 .stopped_at,
             Some(200)
         );
+    }
+    #[tokio::test]
+    async fn trading_watchlist_persists_without_duplicates() {
+        let db = Storage::memory().await.unwrap();
+        db.add_trade_watch(34, "Tritanium").await.unwrap();
+        db.add_trade_watch(34, "Tritanium").await.unwrap();
+        assert_eq!(
+            db.trade_watchlist().await.unwrap(),
+            vec![(34, "Tritanium".into())]
+        );
+        db.remove_trade_watch(34).await.unwrap();
+        assert!(db.trade_watchlist().await.unwrap().is_empty());
     }
 }

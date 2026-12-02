@@ -556,20 +556,19 @@ async fn insert(
             text(v, "name"),
             v.get("factionID").and_then(Value::as_i64)
         ),
-        "npcCharacters" => {
-            if v.get("agent").is_some() {
-                q!(
-                    "INSERT OR REPLACE INTO agents VALUES(?,?,?,?,?,?,?)",
-                    id(v, "characterID"),
-                    text(v, "name"),
-                    id(v, "corporationID"),
-                    v.get("locationID").and_then(Value::as_i64),
-                    v.get("solarSystemID").and_then(Value::as_i64),
-                    v.pointer("/agent/level").and_then(Value::as_i64),
-                    v.pointer("/agent/agentTypeID").and_then(Value::as_i64)
-                );
-            }
+        "npcCharacters" if v.get("agent").is_some() => {
+            q!(
+                "INSERT OR REPLACE INTO agents VALUES(?,?,?,?,?,?,?)",
+                id(v, "characterID"),
+                text(v, "name"),
+                id(v, "corporationID"),
+                v.get("locationID").and_then(Value::as_i64),
+                v.get("solarSystemID").and_then(Value::as_i64),
+                v.pointer("/agent/level").and_then(Value::as_i64),
+                v.pointer("/agent/agentTypeID").and_then(Value::as_i64)
+            );
         }
+        "npcCharacters" => {}
         "typeMaterials" => {
             let source = id(v, "typeID");
             for m in v

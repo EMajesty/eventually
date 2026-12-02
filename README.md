@@ -1,9 +1,9 @@
 # EVENTUALLY
 
 EVENTUALLY is a keyboard-driven, advisory EVE Online operations and
-intelligence terminal. M005 adds deterministic mining economics—SDE-backed ore
-data, cached ESI valuations, Venture yield modelling, session plans, ledger
-analysis, and upgrade comparisons—to the authenticated application. It never automates
+intelligence terminal. M006 adds deterministic market execution, station-trade
+analysis, liquidity indicators, bounded opportunity scans, persistent
+watchlists, and route-compatible trade baskets. It never automates
 gameplay or inspects the game client.
 
 ## Quick start
@@ -71,6 +71,8 @@ and `:item`, `:ship`, `:skill`, or `:agent` to inspect installed data. Static
 queries work offline after import. See [SDE](docs/SDE.md) for details.
 Mining assumptions, supported mechanics, and limitations are documented in
 [Mining intelligence](docs/MINING.md).
+Trading formulas, execution semantics, fees, and optimizer limitations are in
+[Trading intelligence](docs/TRADING.md).
 
 ## Adaptive terminal layout
 

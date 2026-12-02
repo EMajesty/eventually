@@ -61,5 +61,21 @@ sales_tax_percent = 3.6
 # Explicit observations only; EVENTUALLY does not detect belt contents.
 available_ore_names = ["Veldspar"]
 
+[trading]
+budget_isk = 5000000.0
+capital_reserve_isk = 500000.0
+# Manual general-purpose cargo assumption; mining holds are not used.
+cargo_m3 = 400.0
+maximum_jumps = 5
+highsec_only = true
+minimum_profit_isk = 10000.0
+minimum_return_percent = 5.0
+maximum_scan_items = 50
+trade_hubs = [60003760] # Example only: Jita IV - Moon 4
+sales_tax_percent = 7.5
+broker_fee_percent = 3.0
+hauling_cost_per_jump = 0.0
+seconds_per_jump = 60
+
 [keybindings]
 # "normal.z" = "dashboard"

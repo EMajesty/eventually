@@ -360,7 +360,7 @@ impl EsiClient {
             let value: Cached<Vec<models::MarketOrder>> = self
                 .get(
                     &format!(
-                        "/markets/{region}/orders?order_type=buy&page={page}&type_id={type_id}"
+                        "/markets/{region}/orders?order_type=all&page={page}&type_id={type_id}"
                     ),
                     force,
                 )

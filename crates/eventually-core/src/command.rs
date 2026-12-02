@@ -45,7 +45,29 @@ pub enum Command {
     Skill(String),
     Agent(String),
     Mine(MiningCommand),
+    Trade(TradingCommand),
     Quit,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TradingCommand {
+    Overview,
+    Scan {
+        budget: Option<u64>,
+        cargo: Option<u64>,
+        jumps: Option<u16>,
+        highsec: bool,
+    },
+    Station,
+    Basket,
+    Inspect,
+    History(String),
+    Orders,
+    Watch,
+    WatchAdd(String),
+    WatchRemove(String),
+    Refresh,
+    Cancel,
+    Config,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MiningCommand {
@@ -216,6 +238,7 @@ impl CommandRegistry {
                 }
             }
             "mine" => Command::Mine(parse_mine(&args[1..])?),
+            "trade" => Command::Trade(parse_trade(&args[1..])?),
             "q" | "quit" => Command::Quit,
             _ => return Err(CommandError::Unknown(name.clone())),
         };
@@ -230,7 +253,7 @@ impl CommandRegistry {
     }
     #[must_use]
     pub fn complete(&self, input: &str) -> Vec<String> {
-        const NAMES: [&str; 58] = [
+        const NAMES: [&str; 71] = [
             "help",
             "dashboard",
             "market",
@@ -289,6 +312,19 @@ impl CommandRegistry {
             "mine ledger",
             "mine locations --jumps",
             "mine session",
+            "trade",
+            "trade scan",
+            "trade scan --budget",
+            "trade scan --cargo",
+            "trade station",
+            "trade basket",
+            "trade inspect",
+            "trade history",
+            "trade orders",
+            "trade watch",
+            "trade watch add",
+            "trade watch remove",
+            "trade refresh",
         ];
         let s = input.trim_start_matches(':');
         NAMES
@@ -299,6 +335,47 @@ impl CommandRegistry {
     }
     pub fn history(&self) -> impl Iterator<Item = &str> {
         self.history.iter().map(String::as_str)
+    }
+}
+fn parse_amount(value: &str) -> Result<u64, CommandError> {
+    let (number, multiplier) = match value.as_bytes().last().copied() {
+        Some(b'k' | b'K') => (&value[..value.len() - 1], 1_000_f64),
+        Some(b'm' | b'M') => (&value[..value.len() - 1], 1_000_000_f64),
+        Some(b'b' | b'B') => (&value[..value.len() - 1], 1_000_000_000_f64),
+        _ => (value, 1.0),
+    };
+    let parsed: f64 = number
+        .parse()
+        .map_err(|_| CommandError::Invalid(format!("invalid financial quantity '{value}'")))?;
+    if !parsed.is_finite() || parsed <= 0.0 {
+        return Err(CommandError::Invalid(format!(
+            "quantity '{value}' must be positive"
+        )));
+    }
+    Ok((parsed * multiplier).round() as u64)
+}
+fn parse_trade(args: &[String]) -> Result<TradingCommand, CommandError> {
+    let Some(action) = args.first().map(String::as_str) else {
+        return Ok(TradingCommand::Overview);
+    };
+    let command = match action {
+        "scan" => { let(mut budget,mut cargo,mut jumps,mut highsec)=(None,None,None,false); let mut i=1; while i<args.len(){match args[i].as_str(){"--budget"=>{i+=1;budget=Some(parse_amount(args.get(i).ok_or_else(||CommandError::Invalid("--budget requires a value".into()))?)?);},"--cargo"=>{i+=1;cargo=Some(parse_amount(args.get(i).ok_or_else(||CommandError::Invalid("--cargo requires a value".into()))?)?);},"--jumps"=>{i+=1;jumps=Some(args.get(i).ok_or_else(||CommandError::Invalid("--jumps requires a value".into()))?.parse().map_err(|_|CommandError::Invalid("invalid jump count".into()))?);},"--highsec"=>highsec=true,x=>return Err(CommandError::Invalid(format!("unknown trade scan option '{x}'")))} i+=1;} TradingCommand::Scan{budget,cargo,jumps,highsec} },
+        "station"=>TradingCommand::Station,"basket"=>TradingCommand::Basket,"inspect"=>TradingCommand::Inspect,
+        "history"=>TradingCommand::History(args.get(1..).unwrap_or_default().join(" ")).filter_history()?,
+        "orders"=>TradingCommand::Orders,"watch"=>match args.get(1).map(String::as_str){None=>TradingCommand::Watch,Some("add")=>TradingCommand::WatchAdd(args.get(2..).unwrap_or_default().join(" ")),Some("remove")=>TradingCommand::WatchRemove(args.get(2..).unwrap_or_default().join(" ")), _=>return Err(CommandError::Invalid("trade watch expects add/remove <item>".into()))},
+        "refresh"=>TradingCommand::Refresh,"cancel"=>TradingCommand::Cancel,"config"=>TradingCommand::Config,
+        _=>return Err(CommandError::Invalid("trade expects scan, station, basket, inspect, history, orders, watch, refresh, cancel, or config".into()))
+    };
+    command.filter_history()
+}
+impl TradingCommand {
+    fn filter_history(self) -> Result<Self, CommandError> {
+        match &self {
+            Self::History(x) | Self::WatchAdd(x) | Self::WatchRemove(x) if x.is_empty() => {
+                Err(CommandError::Invalid("trade item name is required".into()))
+            }
+            _ => Ok(self),
+        }
     }
 }
 fn parse_mine(args: &[String]) -> Result<MiningCommand, CommandError> {
@@ -524,5 +601,22 @@ mod tests {
             Command::Mine(MiningCommand::Compare("Veldspar".into(), "Scordite".into()))
         );
         assert!(r.parse(":mine plan").is_err());
+    }
+    #[test]
+    fn trading_commands_and_human_quantities_validate() {
+        let mut r = CommandRegistry::default();
+        assert_eq!(
+            r.parse(":trade scan --budget 5m --cargo 400 --jumps 5 --highsec")
+                .unwrap()
+                .command,
+            Command::Trade(TradingCommand::Scan {
+                budget: Some(5_000_000),
+                cargo: Some(400),
+                jumps: Some(5),
+                highsec: true
+            })
+        );
+        assert!(r.parse(":trade scan --budget 5mb").is_err());
+        assert!(r.parse(":trade watch add").is_err());
     }
 }

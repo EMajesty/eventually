@@ -436,15 +436,19 @@ fn market(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         ),
         freshness_label(p.freshness)
     );
-    let orders = format!(
-        "Best buy   {}\nBest sell  {}\nSpread     {}\n\nFirst page only; not a complete regional view. Buy-order reach and accessibility are not assumed.",
-        order(p.best_buy),
-        order(p.best_sell),
-        match (p.best_buy, p.best_sell) {
-            (Some((b, _, _)), Some((s, _, _))) => format!("{:.2} ISK", s - b),
-            _ => "UNAVAILABLE".into(),
-        }
-    );
+    let orders = if app.trading_view != "overview" {
+        format!("Mode: {}\n\n{}", app.trading_view, app.trading_detail)
+    } else {
+        format!(
+            "Best buy   {}\nBest sell  {}\nSpread     {}\n\nFirst page only; not a complete regional view. Buy-order reach and accessibility are not assumed.",
+            order(p.best_buy),
+            order(p.best_sell),
+            match (p.best_buy, p.best_sell) {
+                (Some((b, _, _)), Some((s, _, _))) => format!("{:.2} ISK", s - b),
+                _ => "UNAVAILABLE".into(),
+            }
+        )
+    };
     panels(
         frame,
         area,
@@ -941,6 +945,22 @@ mod tests {
                 available_units: Some(1000),
                 confirmed_available: false,
             }];
+            terminal.draw(|frame| render(frame, &app)).unwrap();
+        }
+    }
+
+    #[test]
+    fn trading_workspace_wraps_across_layouts() {
+        for (w, h) in [(32, 20), (40, 60), (60, 80), (100, 60), (160, 50)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let mut app = App::new(
+                AppState::new(Page::Market, true),
+                InputEngine::default(),
+                Arc::new(MockBackend),
+            );
+            app.trading_view = "station".into();
+            app.trading_detail="A very long observed market location and item identifier must wrap safely without implying guaranteed execution. ".repeat(12);
             terminal.draw(|frame| render(frame, &app)).unwrap();
         }
     }

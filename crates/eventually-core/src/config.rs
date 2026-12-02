@@ -82,6 +82,42 @@ pub struct MiningSettings {
     pub sales_tax_percent: f64,
     pub available_ore_names: Vec<String>,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TradingSettings {
+    pub budget_isk: f64,
+    pub capital_reserve_isk: f64,
+    pub cargo_m3: f64,
+    pub maximum_jumps: u16,
+    pub highsec_only: bool,
+    pub minimum_profit_isk: f64,
+    pub minimum_return_percent: f64,
+    pub maximum_scan_items: usize,
+    pub trade_hubs: Vec<i64>,
+    pub sales_tax_percent: f64,
+    pub broker_fee_percent: f64,
+    pub hauling_cost_per_jump: f64,
+    pub seconds_per_jump: u64,
+}
+impl Default for TradingSettings {
+    fn default() -> Self {
+        Self {
+            budget_isk: 5_000_000.,
+            capital_reserve_isk: 500_000.,
+            cargo_m3: 400.,
+            maximum_jumps: 5,
+            highsec_only: true,
+            minimum_profit_isk: 10_000.,
+            minimum_return_percent: 5.,
+            maximum_scan_items: 50,
+            trade_hubs: vec![60003760],
+            sales_tax_percent: 7.5,
+            broker_fee_percent: 3.,
+            hauling_cost_per_jump: 0.,
+            seconds_per_jump: 60,
+        }
+    }
+}
 impl Default for MiningSettings {
     fn default() -> Self {
         Self {
@@ -188,6 +224,7 @@ pub struct Config {
     pub auth: AuthSettings,
     pub sde: SdeSettings,
     pub mining: MiningSettings,
+    pub trading: TradingSettings,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -201,6 +238,7 @@ impl Default for Config {
             auth: AuthSettings::default(),
             sde: SdeSettings::default(),
             mining: MiningSettings::default(),
+            trading: TradingSettings::default(),
         }
     }
 }
@@ -281,6 +319,16 @@ impl Config {
         {
             return Err(ConfigError::Validation(
                 "mining hold, module count, or uptime is invalid".into(),
+            ));
+        }
+        if self.trading.budget_isk <= 0.0
+            || self.trading.cargo_m3 <= 0.0
+            || self.trading.maximum_scan_items == 0
+            || !(0.0..=100.0).contains(&self.trading.sales_tax_percent)
+            || !(0.0..=100.0).contains(&self.trading.broker_fee_percent)
+        {
+            return Err(ConfigError::Validation(
+                "trading budget, cargo, scan size, or fees are invalid".into(),
             ));
         }
         Ok(())

@@ -14,6 +14,7 @@ eventually-esi = { path = "../eventually-esi" }
 eventually-storage = { path = "../eventually-storage" }
 eventually-universe = { path = "../eventually-universe" }
 eventually-mining = { path = "../eventually-mining" }
+eventually-market = { path = "../eventually-market" }
 futures.workspace = true
 ratatui.workspace = true
 tokio.workspace = true

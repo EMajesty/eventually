@@ -21,7 +21,8 @@ system, constellation, region, and type records. It never ingests full tables.
 
 Live ESI: `GET /status`, system jumps/kills, global market prices, regional
 orders and history, public name/ID resolution, and `POST /route`. Regional
-orders support caller-bounded pagination.
+orders support caller-bounded pagination. M006 type-filtered scans report page
+completeness, can be cancelled, and never continuously mirror whole regions.
 
 Static SDE HTTP: individual `mapRegions`, `mapConstellations`,
 `mapSolarSystems`, and `types` JSON records.

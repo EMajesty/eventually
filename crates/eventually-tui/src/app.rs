@@ -87,6 +87,7 @@ enum EsiEvent {
         skills: Option<eventually_esi::models::CharacterSkills>,
         queue: Vec<eventually_esi::models::SkillQueueEntry>,
         mining: Vec<eventually_esi::models::MiningEntry>,
+        orders: Vec<eventually_esi::models::CharacterOrder>,
     },
     Error(String),
 }
@@ -109,6 +110,10 @@ enum MiningEvent {
     Locations(String),
     Upgrade(String),
     Status(String),
+    Error(String),
+}
+enum TradingEvent {
+    Detail(String),
     Error(String),
 }
 
@@ -136,6 +141,9 @@ pub struct App {
     pub mining_plan: Option<SessionPlan>,
     pub mining_view: String,
     pub mining_detail: String,
+    pub trading_view: String,
+    pub trading_detail: String,
+    pub trading_opportunities: Vec<eventually_market::Candidate>,
     mining_assumptions: (u64, u64, f64, f64),
     mining_available: Vec<String>,
     auth: Option<AuthClient>,
@@ -156,6 +164,10 @@ pub struct App {
     mining_storage: Option<eventually_storage::Storage>,
     mining_tx: mpsc::Sender<MiningEvent>,
     mining_rx: mpsc::Receiver<MiningEvent>,
+    trading_tx: mpsc::Sender<TradingEvent>,
+    trading_rx: mpsc::Receiver<TradingEvent>,
+    trading_cancel: Option<CancellationToken>,
+    trading_config: eventually_core::TradingSettings,
     context_enabled: bool,
     context_max_bytes: usize,
     static_context_enabled: bool,
@@ -176,6 +188,7 @@ impl App {
         let (auth_tx, auth_rx) = mpsc::channel(8);
         let (universe_tx, universe_rx) = mpsc::channel(32);
         let (mining_tx, mining_rx) = mpsc::channel(32);
+        let (trading_tx, trading_rx) = mpsc::channel(32);
         let backend_name = backend.name();
         Self {
             state,
@@ -206,6 +219,10 @@ impl App {
             mining_plan: None,
             mining_view: "overview".into(),
             mining_detail: String::new(),
+            trading_view: "overview".into(),
+            trading_detail:
+                "Use :trade config or :trade scan. Market observations are not guarantees.".into(),
+            trading_opportunities: Vec::new(),
             mining_assumptions: (600, 60, 85.0, 3.6),
             mining_available: vec![],
             auth: None,
@@ -226,6 +243,10 @@ impl App {
             mining_storage: None,
             mining_tx,
             mining_rx,
+            trading_tx,
+            trading_rx,
+            trading_cancel: None,
+            trading_config: eventually_core::TradingSettings::default(),
             context_enabled: true,
             context_max_bytes: 4096,
             static_context_enabled: true,
@@ -280,6 +301,11 @@ impl App {
     #[must_use]
     pub fn with_mining_availability(mut self, names: Vec<String>) -> Self {
         self.mining_available = names;
+        self
+    }
+    #[must_use]
+    pub fn with_trading_config(mut self, config: eventually_core::TradingSettings) -> Self {
+        self.trading_config = config;
         self
     }
 
@@ -507,6 +533,7 @@ impl App {
                 Command::Skill(name) => self.find_static(name, Some(EntityKind::Skill)),
                 Command::Agent(name) => self.find_static(name, Some(EntityKind::Agent)),
                 Command::Mine(command) => self.mine(command),
+                Command::Trade(command) => self.trade(command),
                 Command::System(name) => match name.as_deref() {
                     Some("info") | None => self.refresh_selected_system(true),
                     Some(name) => self.select_system(name.to_owned()),
@@ -748,6 +775,220 @@ impl App {
             MiningCommand::SessionStop => self.mining_session(false),
             MiningCommand::SessionStatus => self.mining_session_status(),
         }
+    }
+    fn trade(&mut self, command: eventually_core::command::TradingCommand) {
+        use eventually_core::command::TradingCommand;
+        self.state.navigate(Page::Market);
+        match command {
+            TradingCommand::Overview => self.trading_view = "overview".into(),
+            TradingCommand::Config => {
+                let c = &self.trading_config;
+                self.trading_detail = format!(
+                    "Budget {:.0} ISK · reserve {:.0} · cargo {:.1} m³\nMax {} jumps · highsec only {}\nMinimum {:.0} ISK / {}% · scan cap {} items\nSales tax {}% · broker fee {}% · hauling {:.0} ISK/jump\nCargo is a manual general-hold assumption.",
+                    c.budget_isk,
+                    c.capital_reserve_isk,
+                    c.cargo_m3,
+                    c.maximum_jumps,
+                    c.highsec_only,
+                    c.minimum_profit_isk,
+                    c.minimum_return_percent,
+                    c.maximum_scan_items,
+                    c.sales_tax_percent,
+                    c.broker_fee_percent,
+                    c.hauling_cost_per_jump
+                );
+            }
+            TradingCommand::Scan {
+                budget,
+                cargo,
+                jumps,
+                ..
+            } => self.trade_scan(budget, cargo, jumps),
+            TradingCommand::Station => {
+                self.trading_view = "station".into();
+                self.trade_scan(None, None, None)
+            }
+            TradingCommand::Basket => {
+                self.trading_view = "basket".into();
+                let c = &self.trading_config;
+                self.trading_detail = eventually_market::optimize_basket(
+                    &self.trading_opportunities,
+                    eventually_mining::Isk(eventually_mining::decimal(
+                        c.budget_isk - c.capital_reserve_isk,
+                    )),
+                    CubicMetres(eventually_mining::decimal(c.cargo_m3)),
+                )
+                .map_or_else(
+                    || "No route-compatible basket available.".into(),
+                    |b| {
+                        format!(
+                            "Route {} · {} lines\nCapital {} ISK · cargo {} m³ · profit {} ISK\n{}",
+                            b.route_key,
+                            b.items.len(),
+                            b.capital.0,
+                            b.cargo.0,
+                            b.profit.0,
+                            b.heuristic
+                        )
+                    },
+                );
+            }
+            TradingCommand::Inspect => self.trading_view = "inspect".into(),
+            TradingCommand::History(item) => {
+                self.trading_view = "history".into();
+                self.trade_history(item);
+            }
+            TradingCommand::Orders => {
+                self.trading_view = "orders".into();
+                self.trading_detail = if self.state.character.market_orders.is_empty() {
+                    "No accessible personal orders. Authorization may lack the required scope."
+                        .into()
+                } else {
+                    format!("{} personal orders\n{}\nEscrow is not added back to wallet; sell inventory is unrealized. Cost basis remains incomplete.",self.state.character.market_orders.len(),self.state.character.market_orders.iter().take(20).map(|(id,type_id,price,remaining,buy,escrow)|format!("#{id} · type {type_id} · {} · {remaining} @ {price:.2} ISK · escrow {}",if *buy{"BUY"}else{"SELL"},escrow.map_or_else(||"n/a".into(),|x|format!("{x:.2}")))).collect::<Vec<_>>().join("\n"))
+                }
+            }
+            TradingCommand::Watch => self.trade_watchlist(),
+            TradingCommand::WatchAdd(name) => self.trade_watch(name, true),
+            TradingCommand::WatchRemove(name) => self.trade_watch(name, false),
+            TradingCommand::Refresh => self.trade_scan(None, None, None),
+            TradingCommand::Cancel => {
+                if let Some(token) = self.trading_cancel.take() {
+                    token.cancel();
+                    self.state.status =
+                        "trade scan cancelled; partial results not promoted as complete".into()
+                } else {
+                    self.state.status = "no trade scan running".into()
+                }
+            }
+        }
+    }
+    fn trade_scan(&mut self, budget: Option<u64>, cargo: Option<u64>, _jumps: Option<u16>) {
+        let (Some(client), Some(region), Some(type_id), Some(name), Some(db)) = (
+            self.esi.clone(),
+            self.state.public.selected_region_id,
+            self.state.public.selected_item_id,
+            self.state.public.selected_item.clone(),
+            self.universe.clone(),
+        ) else {
+            self.state.error = Some(
+                "trade scan requires installed SDE, :region <name>, and :market <item>".into(),
+            );
+            return;
+        };
+        if let Some(old) = self.trading_cancel.take() {
+            old.cancel()
+        }
+        let token = CancellationToken::new();
+        self.trading_cancel = Some(token.clone());
+        let tx = self.trading_tx.clone();
+        let cfg = self.trading_config.clone();
+        self.state.status = "trade scan running; navigation remains available".into();
+        tokio::spawn(async move {
+            let result=async {
+                let pages=tokio::select! {
+                    _ = token.cancelled() => return Err("scan cancelled".to_string()),
+                    value = client.market_orders_for_type(region,type_id,cfg.maximum_scan_items.clamp(1,20) as u32,false) => value.map_err(|e|e.to_string())?,
+                };
+                let item=db.item(type_id).await.map_err(|e|e.to_string())?.ok_or_else(||"item missing from SDE".to_string())?;
+                let orders:Vec<_>=pages.iter().flat_map(|p|p.data.iter()).collect();
+                let complete=pages.last().is_some_and(|p|p.data.is_empty());
+                let mut best=None;
+                for sell in orders.iter().filter(|o|!o.is_buy_order) {
+                    let Some(buy)=orders.iter().filter(|o|o.is_buy_order&&o.location_id==sell.location_id&&o.price>sell.price).max_by(|a,b|a.price.total_cmp(&b.price)) else {continue};
+                    let maximum=u64::try_from(sell.volume_remain.min(buy.volume_remain)).unwrap_or(0);
+                    let volume=eventually_mining::decimal(item.volume.unwrap_or_default());
+                    let by_capital=(eventually_mining::decimal(budget.unwrap_or(cfg.budget_isk as u64) as f64)/eventually_mining::decimal(sell.price)).floor().to_string().parse::<u64>().unwrap_or(0);
+                    let by_cargo=if volume>rust_decimal::Decimal::ZERO {(eventually_mining::decimal(cargo.unwrap_or(cfg.cargo_m3 as u64) as f64)/volume).floor().to_string().parse::<u64>().unwrap_or(0)}else{maximum};
+                    let quantity=maximum.min(by_capital).min(by_cargo); if quantity==0{continue}
+                    let profit=(buy.price-sell.price)*quantity as f64-buy.price*quantity as f64*cfg.sales_tax_percent/100.;
+                    let candidate=eventually_market::Candidate{type_id,name:name.clone(),route_key:format!("station:{}",sell.location_id),quantity,unit_volume:CubicMetres(volume),buy_unit:eventually_mining::Isk(eventually_mining::decimal(sell.price)),sell_unit:eventually_mining::Isk(eventually_mining::decimal(buy.price)),net_profit:eventually_mining::Isk(eventually_mining::decimal(profit)),required_capital:eventually_mining::Isk(eventually_mining::decimal(sell.price*quantity as f64)),cargo:CubicMetres(volume*rust_decimal::Decimal::from(quantity)),jumps:0,complete};
+                    if best.as_ref().is_none_or(|x:&eventually_market::Candidate|candidate.net_profit.0>x.net_profit.0){best=Some(candidate)}
+                }
+                Ok::<_,String>(best.map_or_else(||format!("No positive same-station immediate spread found for {name}. {} pages inspected; completeness {complete}. A spread is not guaranteed profit.",pages.len()),|c|format!("{} · {} units\nBuy {} ISK → immediate bid {} ISK\nCapital {} · cargo {} m³ · estimated net {} ISK\nLocation {} · pages {} · complete {}\nSales tax {}%; broker fee excluded for immediate execution. Orders may change.",c.name,c.quantity,c.buy_unit.0,c.sell_unit.0,c.required_capital.0,c.cargo.0,c.net_profit.0,c.route_key,pages.len(),c.complete,cfg.sales_tax_percent)))
+            }.await;
+            let _ = tx
+                .send(result.map_or_else(TradingEvent::Error, TradingEvent::Detail))
+                .await;
+        });
+    }
+    fn trade_history(&mut self, item: String) {
+        let (Some(client), Some(region), Some(type_id)) = (
+            self.esi.clone(),
+            self.state.public.selected_region_id,
+            self.state.public.selected_item_id,
+        ) else {
+            self.state.error = Some("history requires selected region and item".into());
+            return;
+        };
+        let tx = self.trading_tx.clone();
+        tokio::spawn(async move {
+            let result=client.market_history(region,type_id,false).await.map_err(|e|e.to_string()).map(|x|{let days:Vec<_>=x.data.iter().map(|d|eventually_market::HistoryDay{average:eventually_mining::decimal(d.average),high:eventually_mining::decimal(d.highest),low:eventually_mining::decimal(d.lowest),volume:u64::try_from(d.volume).unwrap_or(0)}).collect();let l=eventually_market::liquidity(&days,7);format!("{item} · regional history\nAvg volume {} · median {} · active days {}\n7-day moving average {}\nPrice change {}% · range volatility {}%\nHistorical volume does not guarantee future demand.",l.average_daily_volume,l.median_daily_volume,l.active_days,l.moving_average.unwrap_or_default(),l.price_change_percent.unwrap_or_default(),l.volatility_percent.unwrap_or_default())});
+            let _ = tx
+                .send(result.map_or_else(TradingEvent::Error, TradingEvent::Detail))
+                .await;
+        });
+    }
+    fn trade_watch(&mut self, name: String, add: bool) {
+        let (Some(storage), Some(db)) = (self.mining_storage.clone(), self.universe.clone()) else {
+            self.state.error =
+                Some("watchlist requires persistent storage and installed SDE".into());
+            return;
+        };
+        let tx = self.trading_tx.clone();
+        tokio::spawn(async move {
+            let result = async {
+                let found = db
+                    .search(&name, 1)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| format!("item '{name}' not found"))?;
+                if add {
+                    storage
+                        .add_trade_watch(found.id, &found.name)
+                        .await
+                        .map_err(|e| e.to_string())?
+                } else {
+                    storage
+                        .remove_trade_watch(found.id)
+                        .await
+                        .map_err(|e| e.to_string())?
+                }
+                Ok::<_, String>(format!(
+                    "{} {} watchlist",
+                    found.name,
+                    if add { "added to" } else { "removed from" }
+                ))
+            }
+            .await;
+            let _ = tx
+                .send(result.map_or_else(TradingEvent::Error, TradingEvent::Detail))
+                .await;
+        });
+    }
+    fn trade_watchlist(&mut self) {
+        let Some(storage) = self.mining_storage.clone() else {
+            self.state.error = Some("watchlist storage unavailable".into());
+            return;
+        };
+        let tx = self.trading_tx.clone();
+        tokio::spawn(async move {
+            let result = storage
+                .trade_watchlist()
+                .await
+                .map_err(|e| e.to_string())
+                .map(|x| {
+                    if x.is_empty() {
+                        "Watchlist is empty.".into()
+                    } else {
+                        x.into_iter().map(|(_, n)| n).collect::<Vec<_>>().join("\n")
+                    }
+                });
+            let _ = tx
+                .send(result.map_or_else(TradingEvent::Error, TradingEvent::Detail))
+                .await;
+        });
     }
 
     fn refresh_mining_ranking(&mut self, force: bool) {
@@ -1060,6 +1301,17 @@ impl App {
             }
         }
     }
+    pub fn drain_trading(&mut self) {
+        while let Ok(event) = self.trading_rx.try_recv() {
+            match event {
+                TradingEvent::Detail(x) => {
+                    self.trading_detail = x;
+                    self.state.status = "trading analysis updated".into()
+                }
+                TradingEvent::Error(x) => self.state.error = Some(x),
+            }
+        }
+    }
 
     pub fn drain_universe(&mut self) {
         while let Ok(event) = self.universe_rx.try_recv() {
@@ -1175,7 +1427,7 @@ impl App {
             };
             let context = credential.scopes.join(" ");
             let token = credential.access_token;
-            let (location, ship, online, wallet, skills, queue, mining) = tokio::join!(
+            let (location, ship, online, wallet, skills, queue, mining, orders) = tokio::join!(
                 client.character_location(id, &context, &token, force),
                 client.character_ship(id, &context, &token, force),
                 client.character_online(id, &context, &token, force),
@@ -1183,6 +1435,7 @@ impl App {
                 client.character_skills(id, &context, &token, force),
                 client.character_skillqueue(id, &context, &token, force),
                 client.character_mining(id, &context, &token, force),
+                client.character_orders(id, &context, &token, force),
             );
             EsiEvent::CharacterTelemetry {
                 ship: ship.ok().map(|x| x.data),
@@ -1192,6 +1445,7 @@ impl App {
                 skills: skills.ok().map(|x| x.data),
                 queue: queue.map_or_else(|_| vec![], |x| x.data),
                 mining: mining.map_or_else(|_| vec![], |x| x.data),
+                orders: orders.map_or_else(|_| vec![], |x| x.data),
             }
         });
     }
@@ -1599,6 +1853,28 @@ impl App {
                 context.push_str(&mining)
             }
         }
+        if self.state.page == Page::Market && self.trading_view != "overview" {
+            let private = if self.state.character.private_context_enabled {
+                self.state.character.wallet_balance.map_or_else(
+                    || "wallet unavailable".into(),
+                    |w| format!("wallet {w:.2} ISK"),
+                )
+            } else {
+                "private wallet withheld".into()
+            };
+            let trading = format!(
+                "\nEVENTUALLY deterministic trading result (explain trade-offs; do not invent prices):\n{}\n{}; cargo {} m3; reserve {} ISK. Data may be stale or incomplete and orders may change.\n",
+                self.trading_detail,
+                private,
+                self.trading_config.cargo_m3,
+                self.trading_config.capital_reserve_isk
+            );
+            if context.len() + trading.len()
+                <= self.context_max_bytes + self.static_context_max_bytes
+            {
+                context.push_str(&trading);
+            }
+        }
         if context.is_empty() {
             prompt
         } else {
@@ -1798,12 +2074,26 @@ impl App {
                     skills,
                     queue,
                     mining,
+                    orders,
                 } => {
                     self.state.character.ship_name = ship.as_ref().map(|x| x.ship_name.clone());
                     self.state.character.ship_type_id = ship.map(|x| x.ship_type_id);
                     self.state.character.solar_system_id = location.map(|x| x.solar_system_id);
                     self.state.character.online = online.map(|x| x.online);
                     self.state.character.wallet_balance = wallet;
+                    self.state.character.market_orders = orders
+                        .into_iter()
+                        .map(|x| {
+                            (
+                                x.order_id,
+                                x.type_id,
+                                x.price,
+                                x.volume_remain,
+                                x.is_buy_order,
+                                x.escrow,
+                            )
+                        })
+                        .collect();
                     self.state.character.trained_skills = skills
                         .as_ref()
                         .map(|x| {

@@ -886,6 +886,7 @@ dependencies = [
  "eventually-auth",
  "eventually-core",
  "eventually-esi",
+ "eventually-market",
  "eventually-mining",
  "eventually-storage",
  "eventually-tui",
@@ -929,6 +930,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "eventually-market"
+version = "0.1.0"
+dependencies = [
+ "eventually-mining",
+ "rust_decimal",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "eventually-mining"
 version = "0.1.0"
 dependencies = [
@@ -958,6 +969,7 @@ dependencies = [
  "eventually-auth",
  "eventually-core",
  "eventually-esi",
+ "eventually-market",
  "eventually-mining",
  "eventually-storage",
  "eventually-universe",

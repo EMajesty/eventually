@@ -7,6 +7,7 @@ members = [
   "crates/eventually-storage",
   "crates/eventually-universe",
   "crates/eventually-mining",
+  "crates/eventually-market",
   "crates/eventually-tui",
   "crates/eventually-cli",
 ]
