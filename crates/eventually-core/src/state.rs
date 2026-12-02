@@ -67,6 +67,8 @@ pub enum EntityRef {
     Station(i64),
     Region(i64),
     Agent(i64),
+    Mission(i64),
+    Goal(i64),
     MarketOpportunity(String),
     MiningProfile(String),
     SavedRoute(String),

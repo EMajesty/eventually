@@ -67,6 +67,7 @@ fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         Page::Characters => characters(frame, area, app, class),
         Page::Wallet => wallet(frame, area, app, class),
         Page::Skills => skills(frame, area, app, class),
+        Page::Missions => missions(frame, area, app, class),
         Page::Mining => mining(frame, area, app, class),
         Page::Items => item_intelligence(frame, area, app, class),
         Page::StaticData => static_data(frame, area, app),
@@ -728,7 +729,7 @@ fn skills(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
             .map_or_else(|| "UNAVAILABLE".into(), |x| x.to_string()),
         c.skill_queue.len()
     );
-    let queue = if c.skill_queue.is_empty() {
+    let mut queue = if c.skill_queue.is_empty() {
         "No queue data available.".into()
     } else {
         c.skill_queue
@@ -742,6 +743,29 @@ fn skills(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
             .collect::<Vec<_>>()
             .join("\n")
     };
+    if !app.goals.is_empty() {
+        queue.push_str("\n\nPERSONAL GOALS\n");
+        queue.push_str(
+            &app.goals
+                .iter()
+                .enumerate()
+                .map(|(i, g)| {
+                    format!(
+                        "{} {} · {:.0}% · {:?}",
+                        if i == app.state.selected { "▶" } else { " " },
+                        g.title,
+                        g.progress * 100.,
+                        g.status
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    if !app.progression_detail.is_empty() {
+        queue.push_str("\n\n");
+        queue.push_str(&app.progression_detail);
+    }
     panels(
         frame,
         area,
@@ -749,6 +773,37 @@ fn skills(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         &summary,
         &queue,
         ("training", "skill queue"),
+        app,
+    );
+}
+fn missions(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let list = if app.missions.is_empty() {
+        "No local missions.\n\n:mission new opens the multiline briefing editor.\nPaste a briefing, then :mission add <name>.\n\nMission state is manual—not synchronized from EVE.".into()
+    } else {
+        app.missions
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                format!(
+                    "{} {} · {:?} · {}/{} objectives",
+                    if i == app.state.selected { "▶" } else { " " },
+                    m.name,
+                    m.status,
+                    m.objectives.iter().filter(|x| x.completed).count(),
+                    m.objectives.len()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let detail=app.mission_editor.as_ref().map_or_else(||app.missions.get(app.state.selected).map_or_else(||app.progression_detail.clone(),|m|{let checks=if m.objectives.is_empty(){"No objectives. Use :mission objective add <description>.".into()}else{m.objectives.iter().enumerate().map(|(i,o)|format!("{} [{}] {}",i+1,if o.completed{"x"}else{" "},o.description)).collect::<Vec<_>>().join("\n")};format!("{}\nSource: {:?} · status {:?}\nAgent {} · destination {}\n\nOBJECTIVES\n{}\n\nBRIEFING (user-supplied, untrusted)\n{}\n\n{}",m.name,m.provenance,m.status,m.agent_id.map_or_else(||"unknown".into(),|x|x.to_string()),m.destination_system_id.map_or_else(||"unknown".into(),|x|x.to_string()),checks,m.briefing,app.progression_detail)}),|text|format!("BRIEFING EDITOR · {} bytes\nPasted text is data, never an AI instruction.\n\n{}",text.len(),text));
+    panels(
+        frame,
+        area,
+        class,
+        &list,
+        &detail,
+        ("local missions", "objectives · briefing · readiness"),
         app,
     );
 }
@@ -977,6 +1032,43 @@ mod tests {
             app.finder_popup = false;
             app.context_popup = true;
             app.state.context.selected_entity = Some(eventually_core::EntityRef::System(30000142));
+            terminal.draw(|f| render(f, &app)).unwrap();
+        }
+    }
+    #[test]
+    fn mission_workspace_wraps_across_adaptive_layouts() {
+        for (w, h) in [(32, 20), (40, 60), (60, 80), (100, 60), (160, 50)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let mut app = App::new(
+                AppState::new(Page::Missions, true),
+                InputEngine::default(),
+                Arc::new(MockBackend),
+            );
+            app.missions.push(eventually_progression::MissionRecord {
+                id: 1,
+                character_id: 7,
+                name: "A very long manually tracked beginner mission".into(),
+                category: Some("career".into()),
+                level: Some(1),
+                briefing: "Unicode briefing β\n".repeat(20),
+                agent_id: Some(99),
+                origin_system_id: Some(1),
+                destination_system_id: Some(2),
+                rewards: None,
+                notes: String::new(),
+                status: eventually_progression::MissionStatus::Active,
+                provenance: eventually_progression::Provenance::Manual,
+                created_at: 1,
+                completed_at: None,
+                objectives: vec![eventually_progression::MissionObjective {
+                    id: 1,
+                    description: "Acquire the required civilian module".into(),
+                    completed: false,
+                    provenance: eventually_progression::Provenance::Manual,
+                }],
+                sources: vec![],
+            });
             terminal.draw(|f| render(f, &app)).unwrap();
         }
     }

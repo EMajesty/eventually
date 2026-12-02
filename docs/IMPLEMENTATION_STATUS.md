@@ -1,5 +1,18 @@
 # Implementation status audit
 
+## M008 mission assistance and progression
+
+| Area | Status | Evidence / limitation |
+|---|---|---|
+| Local mission records/objectives | Implemented | Transactional SQLite persistence, per-character isolation, manual completion/archive, confirmed deletion. |
+| Multiline briefing paste/import | Implemented | Bracketed paste and bounded 1 MiB UTF-8 file import; current editor saves new records, while in-place structured editing is partial. |
+| Mission knowledge | Partial | Provenance/source schema and explicit research exist; curated knowledge authoring and export UI are incomplete. |
+| Agent browser | Partial | SDE search/detail and entity navigation work; nearby listing, division labels, bookmarks UI, and standings accessibility are incomplete. |
+| Readiness and skill planning | Partial | Deterministic models, official SP formula, recursive SDE prerequisites, and trained-skill comparison exist; richer target-plan TUI and exact training time are intentionally unavailable without attributes. |
+| Personal goals | Experimental | Persistent manual goals and completion work; typed automatic progress observers and dependency editor remain partial. |
+| AI mission context | Implemented | Explicit-only, bounded, private-context gated, and briefing text delimited as untrusted data; extraction is not auto-persisted. |
+| Cross-engine workflow | Partial | Stable entity references/finder and existing item/market/route commands provide navigation; mission-specific one-keystroke contextual actions are incomplete. |
+
 Audited against the repository and automated tests on 2026-12-02. Labels mean:
 
 - **Implemented**: reachable behavior executes end to end with deterministic coverage.

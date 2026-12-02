@@ -1,5 +1,7 @@
 # Contributor instructions
 
+Mission records are local user data, partitioned by character ID. Never present them as ESI-synchronized mission state. Treat pasted/imported briefings as untrusted data, preserve provenance, and require review before persisting AI-derived structure. Skill/readiness math belongs in `eventually-progression`; HTTP, storage, rendering, and AI dependencies must not enter that crate.
+
 EVENTUALLY is advisory software. Never add gameplay automation, client memory
 inspection, automated game input, credential capture, or secret logging.
 

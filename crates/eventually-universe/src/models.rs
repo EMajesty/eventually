@@ -69,6 +69,20 @@ pub struct SolarSystem {
     pub region_id: i64,
     pub security_status: f64,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agent {
+    pub id: i64,
+    pub name: String,
+    pub corporation_id: Option<i64>,
+    pub corporation_name: Option<String>,
+    pub faction_name: Option<String>,
+    pub station_id: Option<i64>,
+    pub station_name: Option<String>,
+    pub system_id: Option<i64>,
+    pub system_name: Option<String>,
+    pub level: Option<u8>,
+    pub agent_type_id: Option<i64>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StargateConnection {

@@ -1,3 +1,7 @@
+use eventually_progression::{
+    Goal, GoalStatus, GoalTarget, MissionObjective, MissionRecord, MissionStatus, Provenance,
+    SourceRef,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool, sqlite::SqlitePoolOptions};
 use std::{
@@ -81,6 +85,155 @@ pub struct ActivityObservation {
 }
 
 impl Storage {
+    pub async fn create_mission(&self, mission: &MissionRecord) -> Result<i64, StorageError> {
+        let mut tx = self.pool.begin().await?;
+        let id = sqlx::query("INSERT INTO missions(character_id,name,category,level,briefing,agent_id,origin_system_id,destination_system_id,rewards,notes,status,provenance,created_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(mission.character_id).bind(&mission.name).bind(&mission.category).bind(mission.level.map(i64::from)).bind(&mission.briefing).bind(mission.agent_id).bind(mission.origin_system_id).bind(mission.destination_system_id).bind(&mission.rewards).bind(&mission.notes).bind(mission_status(mission.status)).bind(provenance(mission.provenance)).bind(mission.created_at).bind(mission.completed_at).execute(&mut *tx).await?.last_insert_rowid();
+        for objective in &mission.objectives {
+            sqlx::query("INSERT INTO mission_objectives(mission_id,description,completed,provenance) VALUES(?,?,?,?)").bind(id).bind(&objective.description).bind(objective.completed).bind(provenance(objective.provenance)).execute(&mut *tx).await?;
+        }
+        for source in &mission.sources {
+            sqlx::query("INSERT INTO mission_sources(mission_id,url,title,retrieved_at,verified) VALUES(?,?,?,?,?)").bind(id).bind(&source.url).bind(&source.title).bind(source.retrieved_at).bind(source.verified).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    pub async fn missions(
+        &self,
+        character_id: i64,
+        archived: bool,
+    ) -> Result<Vec<MissionRecord>, StorageError> {
+        let rows = sqlx::query("SELECT id,character_id,name,category,level,briefing,agent_id,origin_system_id,destination_system_id,rewards,notes,status,provenance,created_at,completed_at FROM missions WHERE character_id=? AND (status='archived')=? ORDER BY created_at DESC,id DESC").bind(character_id).bind(archived).fetch_all(&self.pool).await?;
+        let mut result = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id: i64 = row.get(0);
+            let objectives = sqlx::query("SELECT id,description,completed,provenance FROM mission_objectives WHERE mission_id=? ORDER BY id").bind(id).fetch_all(&self.pool).await?.into_iter().map(|r| MissionObjective{id:r.get(0),description:r.get(1),completed:r.get(2),provenance:parse_provenance(r.get::<String,_>(3).as_str())}).collect();
+            let sources = sqlx::query("SELECT url,title,retrieved_at,verified FROM mission_sources WHERE mission_id=? ORDER BY id").bind(id).fetch_all(&self.pool).await?.into_iter().map(|r| SourceRef{url:r.get(0),title:r.get(1),retrieved_at:r.get(2),verified:r.get(3)}).collect();
+            result.push(MissionRecord {
+                id,
+                character_id: row.get(1),
+                name: row.get(2),
+                category: row.get(3),
+                level: row.get::<Option<i64>, _>(4).map(|x| x as u8),
+                briefing: row.get(5),
+                agent_id: row.get(6),
+                origin_system_id: row.get(7),
+                destination_system_id: row.get(8),
+                rewards: row.get(9),
+                notes: row.get(10),
+                status: parse_mission_status(row.get::<String, _>(11).as_str()),
+                provenance: parse_provenance(row.get::<String, _>(12).as_str()),
+                created_at: row.get(13),
+                completed_at: row.get(14),
+                objectives,
+                sources,
+            });
+        }
+        Ok(result)
+    }
+
+    pub async fn add_mission_objective(
+        &self,
+        mission_id: i64,
+        character_id: i64,
+        description: &str,
+    ) -> Result<(), StorageError> {
+        sqlx::query("INSERT INTO mission_objectives(mission_id,description,completed,provenance) SELECT id,?,0,'manual' FROM missions WHERE id=? AND character_id=?").bind(description).bind(mission_id).bind(character_id).execute(&self.pool).await?;
+        Ok(())
+    }
+    pub async fn set_mission_objective(
+        &self,
+        mission_id: i64,
+        character_id: i64,
+        position: i64,
+        done: bool,
+    ) -> Result<bool, StorageError> {
+        let id: Option<i64> = sqlx::query_scalar("SELECT o.id FROM mission_objectives o JOIN missions m ON m.id=o.mission_id WHERE o.mission_id=? AND m.character_id=? ORDER BY o.id LIMIT 1 OFFSET ?").bind(mission_id).bind(character_id).bind(position.saturating_sub(1)).fetch_optional(&self.pool).await?;
+        let Some(id) = id else { return Ok(false) };
+        sqlx::query("UPDATE mission_objectives SET completed=? WHERE id=?")
+            .bind(done)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(true)
+    }
+    pub async fn set_mission_status(
+        &self,
+        id: i64,
+        character_id: i64,
+        status: MissionStatus,
+    ) -> Result<bool, StorageError> {
+        let completed =
+            matches!(status, MissionStatus::Completed | MissionStatus::Archived).then(unix_now);
+        Ok(sqlx::query("UPDATE missions SET status=?,completed_at=COALESCE(completed_at,?) WHERE id=? AND character_id=?").bind(mission_status(status)).bind(completed).bind(id).bind(character_id).execute(&self.pool).await?.rows_affected()!=0)
+    }
+    pub async fn delete_mission(&self, id: i64, character_id: i64) -> Result<bool, StorageError> {
+        Ok(
+            sqlx::query("DELETE FROM missions WHERE id=? AND character_id=?")
+                .bind(id)
+                .bind(character_id)
+                .execute(&self.pool)
+                .await?
+                .rows_affected()
+                != 0,
+        )
+    }
+
+    pub async fn create_goal(&self, goal: &Goal) -> Result<i64, StorageError> {
+        let target = serde_json::to_string(&goal.target)
+            .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+        Ok(sqlx::query("INSERT INTO personal_goals(character_id,title,description,priority,target_json,progress,status,notes,created_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(goal.character_id).bind(&goal.title).bind(&goal.description).bind(i64::from(goal.priority)).bind(target).bind(goal.progress).bind(goal_status(goal.status)).bind(&goal.notes).bind(unix_now()).execute(&self.pool).await?.last_insert_rowid())
+    }
+    pub async fn goals(&self, character_id: i64) -> Result<Vec<Goal>, StorageError> {
+        let rows=sqlx::query("SELECT id,character_id,title,description,priority,target_json,progress,status,notes FROM personal_goals WHERE character_id=? ORDER BY status,priority,id").bind(character_id).fetch_all(&self.pool).await?;
+        rows.into_iter()
+            .map(|r| {
+                let raw: String = r.get(5);
+                let target: GoalTarget = serde_json::from_str(&raw)
+                    .map_err(|e| StorageError::Database(sqlx::Error::Protocol(e.to_string())))?;
+                Ok(Goal {
+                    id: r.get(0),
+                    character_id: r.get(1),
+                    title: r.get(2),
+                    description: r.get(3),
+                    priority: r.get::<i64, _>(4) as u8,
+                    target,
+                    progress: r.get(6),
+                    status: parse_goal_status(r.get::<String, _>(7).as_str()),
+                    notes: r.get(8),
+                })
+            })
+            .collect()
+    }
+    pub async fn set_goal_status(
+        &self,
+        id: i64,
+        character_id: i64,
+        status: GoalStatus,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query("UPDATE personal_goals SET status=?,progress=CASE WHEN ?='completed' THEN 1 ELSE progress END WHERE id=? AND character_id=?").bind(goal_status(status)).bind(goal_status(status)).bind(id).bind(character_id).execute(&self.pool).await?.rows_affected()!=0)
+    }
+    pub async fn remove_goal(&self, id: i64, character_id: i64) -> Result<bool, StorageError> {
+        Ok(
+            sqlx::query("DELETE FROM personal_goals WHERE id=? AND character_id=?")
+                .bind(id)
+                .bind(character_id)
+                .execute(&self.pool)
+                .await?
+                .rows_affected()
+                != 0,
+        )
+    }
+    pub async fn bookmark_agent(
+        &self,
+        character_id: i64,
+        agent_id: i64,
+        name: &str,
+    ) -> Result<(), StorageError> {
+        sqlx::query("INSERT INTO agent_bookmarks(character_id,agent_id,name,added_at) VALUES(?,?,?,?) ON CONFLICT(character_id,agent_id) DO UPDATE SET name=excluded.name").bind(character_id).bind(agent_id).bind(name).bind(unix_now()).execute(&self.pool).await?;
+        Ok(())
+    }
     pub async fn record_activity(&self, row: &ActivityObservation) -> Result<bool, StorageError> {
         let changed=sqlx::query("INSERT OR IGNORE INTO system_activity_observations(system_id,source_timestamp,fetched_at,ship_kills,pod_kills,npc_kills,jumps) VALUES(?,?,?,?,?,?,?)")
             .bind(row.system_id).bind(row.source_timestamp).bind(row.fetched_at).bind(row.ship_kills).bind(row.pod_kills).bind(row.npc_kills).bind(row.jumps).execute(&self.pool).await?.rows_affected();
@@ -327,6 +480,52 @@ pub fn unix_now() -> i64 {
         .unwrap_or(Duration::ZERO)
         .as_secs() as i64
 }
+fn provenance(x: Provenance) -> &'static str {
+    match x {
+        Provenance::Manual => "manual",
+        Provenance::OfficialStatic => "official",
+        Provenance::ObservedCharacter => "observed",
+        Provenance::AiInterpretation => "ai",
+    }
+}
+fn parse_provenance(x: &str) -> Provenance {
+    match x {
+        "official" => Provenance::OfficialStatic,
+        "observed" => Provenance::ObservedCharacter,
+        "ai" => Provenance::AiInterpretation,
+        _ => Provenance::Manual,
+    }
+}
+fn mission_status(x: MissionStatus) -> &'static str {
+    match x {
+        MissionStatus::Draft => "draft",
+        MissionStatus::Active => "active",
+        MissionStatus::Completed => "completed",
+        MissionStatus::Archived => "archived",
+    }
+}
+fn parse_mission_status(x: &str) -> MissionStatus {
+    match x {
+        "active" => MissionStatus::Active,
+        "completed" => MissionStatus::Completed,
+        "archived" => MissionStatus::Archived,
+        _ => MissionStatus::Draft,
+    }
+}
+fn goal_status(x: GoalStatus) -> &'static str {
+    match x {
+        GoalStatus::Active => "active",
+        GoalStatus::Completed => "completed",
+        GoalStatus::Archived => "archived",
+    }
+}
+fn parse_goal_status(x: &str) -> GoalStatus {
+    match x {
+        "completed" => GoalStatus::Completed,
+        "archived" => GoalStatus::Archived,
+        _ => GoalStatus::Active,
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -458,5 +657,63 @@ mod tests {
             db.navigation_bookmarks().await.unwrap(),
             vec![(30000142, "Jita".into())]
         );
+    }
+    #[tokio::test]
+    async fn missions_and_goals_are_character_isolated_and_transactional() {
+        let db = Storage::memory().await.unwrap();
+        let mission = MissionRecord {
+            id: 0,
+            character_id: 7,
+            name: "A Demonstration".into(),
+            category: Some("career".into()),
+            level: Some(1),
+            briefing: "Line one\nLine two β".into(),
+            agent_id: Some(99),
+            origin_system_id: Some(1),
+            destination_system_id: Some(2),
+            rewards: None,
+            notes: "manual".into(),
+            status: MissionStatus::Active,
+            provenance: Provenance::Manual,
+            created_at: 10,
+            completed_at: None,
+            objectives: vec![MissionObjective {
+                id: 0,
+                description: "Acquire 10 units".into(),
+                completed: false,
+                provenance: Provenance::Manual,
+            }],
+            sources: vec![SourceRef {
+                url: "https://developers.eveonline.com/".into(),
+                title: "Official".into(),
+                retrieved_at: 10,
+                verified: true,
+            }],
+        };
+        let id = db.create_mission(&mission).await.unwrap();
+        assert_eq!(
+            db.missions(7, false).await.unwrap()[0].briefing,
+            mission.briefing
+        );
+        assert!(db.missions(8, false).await.unwrap().is_empty());
+        assert!(db.set_mission_objective(id, 7, 1, true).await.unwrap());
+        assert!(db.missions(7, false).await.unwrap()[0].objectives[0].completed);
+        let goal = Goal {
+            id: 0,
+            character_id: 7,
+            title: "Fly a Venture".into(),
+            description: String::new(),
+            priority: 1,
+            target: GoalTarget::SkillLevel {
+                skill_id: 3386,
+                level: 3,
+            },
+            progress: 0.,
+            status: GoalStatus::Active,
+            notes: String::new(),
+        };
+        db.create_goal(&goal).await.unwrap();
+        assert_eq!(db.goals(7).await.unwrap().len(), 1);
+        assert!(db.goals(8).await.unwrap().is_empty());
     }
 }

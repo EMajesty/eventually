@@ -1,5 +1,7 @@
 # Roadmap
 
+M008 adds character-partitioned local mission records, multiline briefings, manual objectives, SDE agent inspection, deterministic readiness/SP planning, and persistent goals. Knowledge authoring/export, standings-aware agent eligibility, richer structured editors, and automatic goal observation remain incremental work; see `IMPLEMENTATION_STATUS.md`.
+
 - M001: application foundation and Codex advisor.
 - M002: public ESI HTTP, persistent caching, scheduling, public data pages,
   routes, and bounded AI context.

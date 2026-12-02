@@ -1,5 +1,11 @@
 # Architecture
 
+## Mission and progression boundary
+
+`eventually-progression` contains deterministic mission validation, provenance, readiness, skill-point planning, and goal models. It has no HTTP, SQLite, AI, or Ratatui dependency. `eventually-storage` persists character-partitioned missions, objectives, sources, knowledge summaries, goals, dependencies, and agent bookmarks transactionally. The TUI owns editing and asynchronous orchestration; official facts are resolved through `eventually-universe` and existing market/navigation engines.
+
+User briefing text crosses the AI boundary only after an explicit request and is delimited as untrusted quoted data. Generated interpretation never becomes a persistent objective without review. Ordinary mission state is never inferred from ESI.
+
 EVENTUALLY uses a unidirectional design:
 
     Input → typed Action → AppState update → asynchronous Effect

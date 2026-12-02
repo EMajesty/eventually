@@ -44,6 +44,10 @@ pub enum Command {
     Ship(String),
     Skill(String),
     Agent(String),
+    Mission(MissionCommand),
+    Career(Option<String>),
+    SkillPlan(SkillPlanCommand),
+    Goal(GoalCommand),
     Mine(MiningCommand),
     Trade(TradingCommand),
     Nearby { jumps: u16, highsec: bool },
@@ -51,6 +55,34 @@ pub enum Command {
     Bookmark(BookmarkCommand),
     Doctor(Option<String>),
     Quit,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MissionCommand {
+    Open,
+    New,
+    Add(String),
+    Import(String),
+    Edit,
+    Research(String),
+    Active,
+    Archive,
+    ObjectiveAdd(String),
+    ObjectiveDone(usize),
+    Complete,
+    Delete { confirmed: bool },
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillPlanCommand {
+    Plan(String),
+    Requirements(String),
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GoalCommand {
+    Open,
+    Add(String),
+    Inspect,
+    Complete,
+    Remove { confirmed: bool },
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WaypointCommand {
@@ -227,6 +259,9 @@ impl CommandRegistry {
             "skills" => Command::Navigate(Page::Skills),
             "wallet" => Command::Navigate(Page::Wallet),
             "missions" => Command::Navigate(Page::Missions),
+            "mission" => Command::Mission(parse_mission(&args[1..])?),
+            "career" => Command::Career(args.get(1).map(|_| rest())),
+            "goal" => Command::Goal(parse_goal(&args[1..])?),
             "ask" | "research" | "chat" => {
                 let prompt = rest();
                 if prompt.is_empty() {
@@ -305,6 +340,24 @@ impl CommandRegistry {
                     ));
                 }
             },
+            "skill"
+                if matches!(
+                    args.get(1).map(String::as_str),
+                    Some("plan" | "requirements")
+                ) =>
+            {
+                let target = args.get(2..).unwrap_or_default().join(" ");
+                if target.is_empty() {
+                    return Err(CommandError::Invalid(
+                        "skill plan/requirements requires a target".into(),
+                    ));
+                }
+                Command::SkillPlan(if args[1] == "plan" {
+                    SkillPlanCommand::Plan(target)
+                } else {
+                    SkillPlanCommand::Requirements(target)
+                })
+            }
             "item" | "ship" | "skill" | "agent" => {
                 let value = rest();
                 if value.is_empty() {
@@ -333,7 +386,7 @@ impl CommandRegistry {
     }
     #[must_use]
     pub fn complete(&self, input: &str) -> Vec<String> {
-        const NAMES: [&str; 85] = [
+        const NAMES: &[&str] = &[
             "help",
             "dashboard",
             "market",
@@ -353,6 +406,23 @@ impl CommandRegistry {
             "skills",
             "wallet",
             "missions",
+            "mission",
+            "mission new",
+            "mission add",
+            "mission import",
+            "mission objective add",
+            "mission objective done",
+            "mission complete",
+            "mission archive",
+            "agent nearby --jumps",
+            "career",
+            "skill plan",
+            "skill requirements",
+            "goal",
+            "goal add",
+            "goal inspect",
+            "goal complete",
+            "goal remove",
             "ask",
             "research",
             "chat",
@@ -430,6 +500,37 @@ impl CommandRegistry {
     pub fn history(&self) -> impl Iterator<Item = &str> {
         self.history.iter().map(String::as_str)
     }
+}
+
+fn parse_mission(args: &[String]) -> Result<MissionCommand, CommandError> {
+    Ok(match args.first().map(String::as_str){
+        None=>MissionCommand::Open, Some("new")=>MissionCommand::New,
+        Some("add") if args.len()>1=>MissionCommand::Add(args[1..].join(" ")),
+        Some("import") if args.len()==2=>MissionCommand::Import(args[1].clone()),
+        Some("edit")=>MissionCommand::Edit,
+        Some("research") if args.len()>1=>MissionCommand::Research(args[1..].join(" ")),
+        Some("active")=>MissionCommand::Active, Some("archive")=>MissionCommand::Archive,
+        Some("complete")=>MissionCommand::Complete,
+        Some("delete")=>MissionCommand::Delete{confirmed:args.get(1).is_some_and(|x|x=="confirm")},
+        Some("objective") if args.get(1).map(String::as_str)==Some("add") && args.len()>2=>MissionCommand::ObjectiveAdd(args[2..].join(" ")),
+        Some("objective") if args.get(1).map(String::as_str)==Some("done")=>MissionCommand::ObjectiveDone(args.get(2).and_then(|x|x.parse().ok()).ok_or_else(||CommandError::Invalid("mission objective done requires a number".into()))?),
+        _=>return Err(CommandError::Invalid("mission expects new, add, import, edit, research, active, archive, objective add/done, complete, or delete confirm".into()))})
+}
+fn parse_goal(args: &[String]) -> Result<GoalCommand, CommandError> {
+    Ok(match args.first().map(String::as_str) {
+        None => GoalCommand::Open,
+        Some("add") if args.len() > 1 => GoalCommand::Add(args[1..].join(" ")),
+        Some("inspect") => GoalCommand::Inspect,
+        Some("complete") => GoalCommand::Complete,
+        Some("remove") => GoalCommand::Remove {
+            confirmed: args.get(1).is_some_and(|x| x == "confirm"),
+        },
+        _ => {
+            return Err(CommandError::Invalid(
+                "goal expects add <title>, inspect, complete, or remove confirm".into(),
+            ));
+        }
+    })
 }
 fn parse_amount(value: &str) -> Result<u64, CommandError> {
     let (number, multiplier) = match value.as_bytes().last().copied() {
@@ -738,6 +839,34 @@ mod tests {
                 append: false,
                 confirmed: false
             })
+        );
+    }
+    #[test]
+    fn mission_progression_commands_preserve_multword_values_and_confirmation() {
+        let mut r = CommandRegistry::default();
+        assert_eq!(
+            r.parse(":mission objective add Acquire Civilian Data Analyzer")
+                .unwrap()
+                .command,
+            Command::Mission(MissionCommand::ObjectiveAdd(
+                "Acquire Civilian Data Analyzer".into()
+            ))
+        );
+        assert_eq!(
+            r.parse(":skill plan 'Mining Barge'").unwrap().command,
+            Command::SkillPlan(SkillPlanCommand::Plan("Mining Barge".into()))
+        );
+        assert_eq!(
+            r.parse(":goal add Fly a Venture").unwrap().command,
+            Command::Goal(GoalCommand::Add("Fly a Venture".into()))
+        );
+        assert_eq!(
+            r.parse(":mission delete").unwrap().command,
+            Command::Mission(MissionCommand::Delete { confirmed: false })
+        );
+        assert_eq!(
+            r.parse(":goal remove confirm").unwrap().command,
+            Command::Goal(GoalCommand::Remove { confirmed: true })
         );
     }
 }

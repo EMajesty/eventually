@@ -768,6 +768,33 @@ impl UniverseDb {
         }
         Ok(out)
     }
+    /// Training-time multiplier (dogma attribute 275). Unknown ranks stay unknown.
+    pub async fn skill_rank(&self, skill_id: i64) -> Result<Option<u32>> {
+        Ok(sqlx::query_scalar::<_, f64>(
+            "SELECT value FROM type_attributes WHERE type_id=? AND attribute_id=275",
+        )
+        .bind(skill_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .map(|x| x.round() as u32)
+        .filter(|x| *x > 0))
+    }
+    pub async fn agent(&self, agent_id: i64) -> Result<Option<Agent>> {
+        let row=sqlx::query("SELECT a.id,a.name,a.corporation_id,c.name,f.name,a.station_id,n.name,COALESCE(a.system_id,n.system_id),s.name,a.level,a.agent_type_id FROM agents a LEFT JOIN npc_corporations c ON c.id=a.corporation_id LEFT JOIN factions f ON f.id=c.faction_id LEFT JOIN stations n ON n.id=a.station_id LEFT JOIN solar_systems s ON s.id=COALESCE(a.system_id,n.system_id) WHERE a.id=?").bind(agent_id).fetch_optional(&self.pool).await?;
+        Ok(row.map(|r| Agent {
+            id: r.get(0),
+            name: r.get(1),
+            corporation_id: r.get(2),
+            corporation_name: r.get(3),
+            faction_name: r.get(4),
+            station_id: r.get(5),
+            station_name: r.get(6),
+            system_id: r.get(7),
+            system_name: r.get(8),
+            level: r.get::<Option<i64>, _>(9).map(|x| x as u8),
+            agent_type_id: r.get(10),
+        }))
+    }
     pub async fn evaluate_requirements(
         &self,
         type_id: i64,

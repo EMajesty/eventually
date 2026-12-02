@@ -1,5 +1,7 @@
 # EVENTUALLY
 
+M008 adds local mission assistance and character progression without pretending ESI exposes the NPC mission journal. Use `:mission new`, paste a briefing, then `:mission add <name>`; track objectives manually and use local SDE item, agent, skill, market, and route facts. `:skill plan <target>` and persistent `:goal add <title>` support progression. See [missions](docs/MISSIONS.md), [progression](docs/PROGRESSION.md), and the honest [implementation status](docs/IMPLEMENTATION_STATUS.md).
+
 EVENTUALLY is a keyboard-driven, advisory EVE Online operations and
 intelligence terminal. M007 adds offline SDE-backed constrained routing,
 transparent relative-risk comparison, nearby and multi-stop planning, and
