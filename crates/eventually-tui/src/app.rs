@@ -5,6 +5,11 @@ use eventually_core::{
     Key, Mode, Page, ThemeConfig,
 };
 use eventually_esi::{DataSource, EsiClient, models::RoutePreference};
+use eventually_mining::{
+    Completeness as MiningCompleteness, CubicMetres, Freshness as MiningFreshness, MiningModule,
+    OreValuation, Percent, PriceQuote, SessionPlan, ValuationKind, ValueSource, VesselProfile,
+    YieldEstimate,
+};
 use eventually_universe::{
     Attribute, EntityKind, Item, Progress, RequirementStatus, SdeManager, UniverseDb,
 };
@@ -96,6 +101,16 @@ enum UniverseEvent {
     Installed(UniverseDb, String),
     Failed(String),
 }
+enum MiningEvent {
+    Ranking(Vec<OreValuation>),
+    Plan(SessionPlan),
+    Yield(YieldEstimate),
+    Ledger(String),
+    Locations(String),
+    Upgrade(String),
+    Status(String),
+    Error(String),
+}
 
 pub struct App {
     pub state: AppState,
@@ -115,6 +130,14 @@ pub struct App {
     pub static_attributes: Vec<Attribute>,
     pub static_requirements: Vec<RequirementStatus>,
     pub sde_status: String,
+    pub mining_values: Vec<OreValuation>,
+    pub mining_profile: VesselProfile,
+    pub mining_yield: Option<YieldEstimate>,
+    pub mining_plan: Option<SessionPlan>,
+    pub mining_view: String,
+    pub mining_detail: String,
+    mining_assumptions: (u64, u64, f64, f64),
+    mining_available: Vec<String>,
     auth: Option<AuthClient>,
     credentials: Option<Arc<dyn CredentialStore>>,
     auth_tx: mpsc::Sender<AuthEvent>,
@@ -130,6 +153,9 @@ pub struct App {
     universe_tx: mpsc::Sender<UniverseEvent>,
     universe_rx: mpsc::Receiver<UniverseEvent>,
     sde_cancel: Option<CancellationToken>,
+    mining_storage: Option<eventually_storage::Storage>,
+    mining_tx: mpsc::Sender<MiningEvent>,
+    mining_rx: mpsc::Receiver<MiningEvent>,
     context_enabled: bool,
     context_max_bytes: usize,
     static_context_enabled: bool,
@@ -149,6 +175,7 @@ impl App {
         let (esi_tx, esi_rx) = mpsc::channel(64);
         let (auth_tx, auth_rx) = mpsc::channel(8);
         let (universe_tx, universe_rx) = mpsc::channel(32);
+        let (mining_tx, mining_rx) = mpsc::channel(32);
         let backend_name = backend.name();
         Self {
             state,
@@ -173,6 +200,14 @@ impl App {
             static_attributes: vec![],
             static_requirements: vec![],
             sde_status: "not installed".into(),
+            mining_values: vec![],
+            mining_profile: default_mining_profile(),
+            mining_yield: None,
+            mining_plan: None,
+            mining_view: "overview".into(),
+            mining_detail: String::new(),
+            mining_assumptions: (600, 60, 85.0, 3.6),
+            mining_available: vec![],
             auth: None,
             credentials: None,
             auth_tx,
@@ -188,6 +223,9 @@ impl App {
             universe_tx,
             universe_rx,
             sde_cancel: None,
+            mining_storage: None,
+            mining_tx,
+            mining_rx,
             context_enabled: true,
             context_max_bytes: 4096,
             static_context_enabled: true,
@@ -216,6 +254,32 @@ impl App {
     #[must_use]
     pub fn with_sde_manager(mut self, manager: SdeManager) -> Self {
         self.sde_manager = Some(manager);
+        self
+    }
+    #[must_use]
+    pub fn with_mining_storage(mut self, storage: eventually_storage::Storage) -> Self {
+        self.mining_storage = Some(storage);
+        self
+    }
+    #[must_use]
+    pub fn with_mining_profile(mut self, profile: VesselProfile) -> Self {
+        self.mining_profile = profile;
+        self
+    }
+    #[must_use]
+    pub fn with_mining_assumptions(
+        mut self,
+        travel: u64,
+        unload: u64,
+        uptime: f64,
+        tax: f64,
+    ) -> Self {
+        self.mining_assumptions = (travel, unload, uptime, tax);
+        self
+    }
+    #[must_use]
+    pub fn with_mining_availability(mut self, names: Vec<String>) -> Self {
+        self.mining_available = names;
         self
     }
 
@@ -442,6 +506,7 @@ impl App {
                 Command::Ship(name) => self.find_static(name, Some(EntityKind::Ship)),
                 Command::Skill(name) => self.find_static(name, Some(EntityKind::Skill)),
                 Command::Agent(name) => self.find_static(name, Some(EntityKind::Agent)),
+                Command::Mine(command) => self.mine(command),
                 Command::System(name) => match name.as_deref() {
                     Some("info") | None => self.refresh_selected_system(true),
                     Some(name) => self.select_system(name.to_owned()),
@@ -491,9 +556,6 @@ impl App {
             return;
         };
         let tx = self.universe_tx.clone();
-        let trained = std::collections::HashMap::from_iter(
-            self.state.character.trained_skills.iter().copied(),
-        );
         tokio::spawn(async move {
             let e = match db.info().await {
                 Ok(i) => UniverseEvent::Status(format!(
@@ -583,6 +645,13 @@ impl App {
             return;
         };
         let tx = self.universe_tx.clone();
+        let trained: std::collections::HashMap<i64, i32> = self
+            .state
+            .character
+            .trained_skills
+            .iter()
+            .copied()
+            .collect();
         tokio::spawn(async move {
             let e = async {
                 let found = db
@@ -608,6 +677,388 @@ impl App {
                 })
                 .await;
         });
+    }
+
+    fn mine(&mut self, command: eventually_core::command::MiningCommand) {
+        use eventually_core::command::MiningCommand;
+        self.state.navigate(Page::Mining);
+        match command {
+            MiningCommand::Overview => self.mining_view = "overview".into(),
+            MiningCommand::Ores => {
+                self.mining_view = "ores".into();
+                self.refresh_mining_ranking(false)
+            }
+            MiningCommand::Ore(name) => {
+                self.mining_view = "ores".into();
+                if let Some(index) = self
+                    .mining_values
+                    .iter()
+                    .position(|x| x.ore.name.eq_ignore_ascii_case(&name))
+                {
+                    self.state.selected = index
+                } else {
+                    self.state.error = Some(format!(
+                        "ore '{name}' is not in the loaded ranking; run :mine ores"
+                    ))
+                }
+            }
+            MiningCommand::Profile => {
+                self.mining_view = "profile".into();
+                self.calculate_mining_yield()
+            }
+            MiningCommand::Plan {
+                duration_minutes,
+                ore,
+            } => {
+                self.mining_view = "plan".into();
+                self.plan_mining(duration_minutes, ore)
+            }
+            MiningCommand::Compare(a, b) => {
+                self.mining_view = "ores".into();
+                let get = |name: &str| {
+                    self.mining_values
+                        .iter()
+                        .find(|x| x.ore.name.eq_ignore_ascii_case(name))
+                        .and_then(OreValuation::isk_per_m3)
+                };
+                self.state.status = match (get(&a), get(&b)) {
+                    (Some(x), Some(y)) => format!("{a}: {x:.2} ISK/m³ · {b}: {y:.2} ISK/m³"),
+                    _ => "comparison unavailable; refresh ore ranking first".into(),
+                }
+            }
+            MiningCommand::Refine(name) => {
+                self.mining_view = "refine".into();
+                self.state.status = format!(
+                    "selected {name}; facility access, efficiency, material prices, and quantity are required for comparison"
+                )
+            }
+            MiningCommand::Upgrades => {
+                self.mining_view = "upgrades".into();
+                self.calculate_mining_yield()
+            }
+            MiningCommand::Ledger => {
+                self.mining_view = "ledger".into();
+                self.analyze_ledger()
+            }
+            MiningCommand::Locations { jumps } => {
+                self.mining_view = "locations".into();
+                self.mining_locations(jumps)
+            }
+            MiningCommand::SessionStart => self.mining_session(true),
+            MiningCommand::SessionStop => self.mining_session(false),
+            MiningCommand::SessionStatus => self.mining_session_status(),
+        }
+    }
+
+    fn refresh_mining_ranking(&mut self, force: bool) {
+        let (Some(db), Some(client), Some(region)) = (
+            self.universe.clone(),
+            self.esi.clone(),
+            self.state.public.selected_region_id,
+        ) else {
+            self.state.error = Some(
+                "ore ranking requires installed SDE and a selected region (:region <name>)".into(),
+            );
+            return;
+        };
+        let tx = self.mining_tx.clone();
+        let available = self.mining_available.clone();
+        self.state.status = "loading ore catalog and market valuations…".into();
+        tokio::spawn(async move {
+            let result = async {
+                let records = db.ores().await.map_err(|e| e.to_string())?;
+                let prices = client
+                    .market_prices(force)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let mut values = Vec::new();
+                for record in records
+                    .into_iter()
+                    .filter(|x| x.item.volume.unwrap_or_default() > 0.0)
+                    .take(64)
+                {
+                    let type_id = record.item.id;
+                    let pages = client
+                        .market_orders_for_type(region, type_id, 1, force)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let orders = pages.first();
+                    let best = orders.and_then(|p| {
+                        p.data
+                            .iter()
+                            .filter(|x| x.is_buy_order && x.type_id == type_id)
+                            .max_by(|a, b| a.price.total_cmp(&b.price))
+                    });
+                    let reference = prices
+                        .data
+                        .iter()
+                        .find(|x| x.type_id == type_id)
+                        .and_then(|x| x.average_price.or(x.adjusted_price));
+                    let price = best.map(|x| x.price).or(reference);
+                    let Some(price) = price else { continue };
+                    let ore = ore_from_record(record);
+                    let confirmed = available.iter().any(|x| x.eq_ignore_ascii_case(&ore.name));
+                    values.push(OreValuation {
+                        ore,
+                        quote: PriceQuote {
+                            type_id,
+                            unit_price: eventually_mining::Isk(eventually_mining::decimal(price)),
+                            location_id: best.map(|x| x.location_id),
+                            freshness: if orders.is_some_and(|x| x.source == DataSource::StaleCache)
+                            {
+                                MiningFreshness::Stale
+                            } else {
+                                MiningFreshness::Cached
+                            },
+                            completeness: MiningCompleteness::Partial,
+                            kind: if best.is_some() {
+                                ValuationKind::RegionalIndicative
+                            } else {
+                                ValuationKind::Reference
+                            },
+                        },
+                        available_units: best.and_then(|x| u64::try_from(x.volume_remain).ok()),
+                        confirmed_available: confirmed,
+                    });
+                }
+                Ok::<_, String>(eventually_mining::rank_ores(
+                    values,
+                    eventually_mining::RankBy::Gross,
+                    Percent::ZERO,
+                ))
+            }
+            .await;
+            let _ = tx
+                .send(match result {
+                    Ok(x) => MiningEvent::Ranking(x),
+                    Err(e) => MiningEvent::Error(e),
+                })
+                .await;
+        });
+    }
+
+    fn calculate_mining_yield(&mut self) {
+        match eventually_mining::venture_yield(&self.mining_profile) {
+            Ok(value) => {
+                self.mining_yield = Some(value.clone());
+                let _ = self.mining_tx.try_send(MiningEvent::Yield(value));
+                if self.mining_view == "upgrades" {
+                    self.mining_upgrades()
+                }
+            }
+            Err(e) => self.state.error = Some(e.to_string()),
+        }
+    }
+    fn mining_upgrades(&mut self) {
+        let (Some(client), Some(region), Some(ore)) = (
+            self.esi.clone(),
+            self.state.public.selected_region_id,
+            self.mining_values.get(self.state.selected).cloned(),
+        ) else {
+            self.state.error =
+                Some("upgrade economics require selected region and ore ranking".into());
+            return;
+        };
+        let profile = self.mining_profile.clone();
+        let skills = self.state.character.trained_skills.clone();
+        let tx = self.mining_tx.clone();
+        tokio::spawn(async move {
+            let result=async{let current=eventually_mining::venture_yield(&profile).map_err(|e|e.to_string())?;let orders=client.market_orders_for_type_all(region,eventually_mining::MINING_LASER_UPGRADE_I,false).await.map_err(|e|e.to_string())?;let cost=orders.data.iter().filter(|x|!x.is_buy_order).min_by(|a,b|a.price.total_cmp(&b.price)).map(|x|x.price).ok_or_else(||"no first-page regional sell order for Mining Laser Upgrade I".to_string())?;let skill=skills.iter().find(|x|x.0==22578).map_or(0,|x|x.1);let module_cpu=if profile.modules.iter().all(|x|x.type_id==eventually_mining::MINER_I_TYPE_ID){60.0}else{80.0};let cpu=module_cpu*f64::from(profile.modules.iter().map(|x|x.quantity).sum::<u8>())*1.05+30.0;let comparison=eventually_mining::compare_upgrade(current.per_hour,rust_decimal::Decimal::ONE,eventually_mining::decimal(1.10),ore.isk_per_m3().unwrap_or_default(),eventually_mining::Isk(eventually_mining::decimal(cost)),skill>=1,Some(cpu<=200.0)).map_err(|e|e.to_string())?;Ok::<_,String>(format!("Mining Laser Upgrade I\nAcquisition: {:.2} ISK (regional first-page sell; not station-confirmed)\nYield gain: {}% · additional {} ISK/hour\nPayback: {}\nMining Upgrades I: {}\nVenture CPU estimate: {:.1}/200 tf · fitting {}\nAssumes current selected ore valuation; multi-upgrade stacking unsupported.",cost,comparison.yield_gain.0,comparison.additional_revenue_per_hour.0,comparison.payback.map_or_else(||"unavailable".into(),|x|format!("{} seconds",x.0)),if comparison.skills_met{"met"}else{"missing"},cpu,if comparison.fitting_feasibility==Some(true){"feasible"}else{"not feasible"}))}.await;
+            let _ = tx
+                .send(result.map_or_else(MiningEvent::Error, MiningEvent::Upgrade))
+                .await;
+        });
+    }
+    fn plan_mining(&mut self, duration: u64, ore_name: Option<String>) {
+        if self.mining_yield.is_none() {
+            self.calculate_mining_yield()
+        }
+        let Some(yield_estimate) = self.mining_yield.clone() else {
+            return;
+        };
+        let selected = ore_name
+            .as_deref()
+            .and_then(|name| {
+                self.mining_values
+                    .iter()
+                    .find(|x| x.ore.name.eq_ignore_ascii_case(name))
+            })
+            .or_else(|| self.mining_values.get(self.state.selected))
+            .cloned();
+        let Some(value) = selected else {
+            self.state.error =
+                Some("session planning requires an ore ranking; run :mine ores".into());
+            return;
+        };
+        let (travel, unload, uptime, tax) = self.mining_assumptions;
+        let input = eventually_mining::PlanInput {
+            duration: eventually_mining::Seconds(duration * 60),
+            travel: eventually_mining::Seconds(travel),
+            unload: eventually_mining::Seconds(unload),
+            uptime: Percent(eventually_mining::decimal(uptime)),
+            hold: self.mining_profile.mining_hold,
+            yield_per_minute: yield_estimate.per_minute,
+            ores: vec![eventually_mining::OreMix {
+                ore: value.ore,
+                fraction: Percent(eventually_mining::decimal(100.0)),
+                unit_price: value.quote.unit_price,
+            }],
+            sales_tax: Percent(eventually_mining::decimal(tax)),
+            facility_fee: Percent::ZERO,
+        };
+        match eventually_mining::plan_session(&input) {
+            Ok(plan) => {
+                self.mining_plan = Some(plan.clone());
+                let _ = self.mining_tx.try_send(MiningEvent::Plan(plan));
+            }
+            Err(e) => self.state.error = Some(e.to_string()),
+        }
+    }
+
+    fn analyze_ledger(&mut self) {
+        let rows = self.state.character.mining.clone();
+        let tx = self.mining_tx.clone();
+        let db = self.universe.clone();
+        tokio::spawn(async move {
+            let mut volume = 0.0;
+            let mut total = 0i64;
+            let mut days = std::collections::BTreeMap::new();
+            for (date, type_id, quantity, _) in rows {
+                total += quantity;
+                *days.entry(date).or_insert(0i64) += quantity;
+                if let Some(db) = &db
+                    && let Ok(Some(item)) = db.item(type_id).await
+                {
+                    volume += item.volume.unwrap_or_default() * quantity as f64
+                }
+            }
+            let text = format!(
+                "{} ledger keys · {} units · {:.1} m³\nDaily totals:\n{}\nCurrent valuation requires refreshed ore prices; this is not realized income.",
+                days.len(),
+                total,
+                volume,
+                days.into_iter()
+                    .map(|(d, q)| format!("{d}  {q} units"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            let _ = tx.send(MiningEvent::Ledger(text)).await;
+        });
+    }
+    fn mining_locations(&mut self, jumps: u16) {
+        let (Some(db), Some(start)) = (self.universe.clone(), self.state.public.selected_system_id)
+        else {
+            self.state.error =
+                Some("candidate locations require installed SDE and :system <name>".into());
+            return;
+        };
+        let tx = self.mining_tx.clone();
+        tokio::spawn(async move {
+            let event = match db.within_jumps(start, jumps as usize).await {
+                Ok(rows) => MiningEvent::Locations(
+                    rows.into_iter()
+                        .map(|(s, d)| {
+                            format!(
+                                "{} · {} jumps · security {:.2} · ore availability unconfirmed",
+                                s.name, d, s.security_status
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                Err(e) => MiningEvent::Error(e.to_string()),
+            };
+            let _ = tx.send(event).await;
+        });
+    }
+    fn mining_session(&mut self, start: bool) {
+        let (Some(storage), Some(character)) =
+            (self.mining_storage.clone(), self.state.character.active_id)
+        else {
+            self.state.error = Some("session tracking requires an authenticated character".into());
+            return;
+        };
+        let tx = self.mining_tx.clone();
+        tokio::spawn(async move {
+            let now = eventually_storage::unix_now();
+            let result = if start {
+                storage
+                    .start_mining_session(character, now)
+                    .await
+                    .map(|x| format!("mining session {} started", x.id))
+            } else {
+                storage.stop_mining_session(character, now).await.map(|x| {
+                    x.map_or_else(
+                        || "no active mining session".into(),
+                        |x| {
+                            format!(
+                                "mining session {} stopped after {} seconds",
+                                x.id,
+                                now - x.started_at
+                            )
+                        },
+                    )
+                })
+            };
+            let _ = tx
+                .send(
+                    result.map_or_else(|e| MiningEvent::Error(e.to_string()), MiningEvent::Status),
+                )
+                .await;
+        });
+    }
+    fn mining_session_status(&mut self) {
+        let (Some(storage), Some(character)) =
+            (self.mining_storage.clone(), self.state.character.active_id)
+        else {
+            self.state.error = Some("session tracking requires an authenticated character".into());
+            return;
+        };
+        let tx = self.mining_tx.clone();
+        tokio::spawn(async move {
+            let result = storage.active_mining_session(character).await;
+            let _ = tx
+                .send(match result {
+                    Ok(Some(x)) => MiningEvent::Status(format!(
+                        "session {} active since {}",
+                        x.id, x.started_at
+                    )),
+                    Ok(None) => MiningEvent::Status("no active mining session".into()),
+                    Err(e) => MiningEvent::Error(e.to_string()),
+                })
+                .await;
+        });
+    }
+
+    pub fn drain_mining(&mut self) {
+        while let Ok(event) = self.mining_rx.try_recv() {
+            match event {
+                MiningEvent::Ranking(values) => {
+                    self.mining_values = values;
+                    self.state.selected = 0;
+                    self.state.status = format!(
+                        "ranked {} ores; regional orders are indicative until sale location is confirmed",
+                        self.mining_values.len()
+                    )
+                }
+                MiningEvent::Plan(plan) => {
+                    self.mining_plan = Some(plan);
+                    self.state.status = "session plan calculated".into()
+                }
+                MiningEvent::Yield(value) => {
+                    self.mining_yield = Some(value);
+                    self.state.status = "Venture yield recalculated".into()
+                }
+                MiningEvent::Ledger(text)
+                | MiningEvent::Locations(text)
+                | MiningEvent::Upgrade(text) => {
+                    self.mining_detail = text;
+                    self.state.status = "mining analysis updated".into()
+                }
+                MiningEvent::Status(text) => self.state.status = text,
+                MiningEvent::Error(error) => self.state.error = Some(error),
+            }
+        }
     }
 
     pub fn drain_universe(&mut self) {
@@ -1104,6 +1555,50 @@ impl App {
                 context.push_str(&requirements);
             }
         }
+        if self.state.page == Page::Mining && !self.mining_values.is_empty() {
+            let ranking = self
+                .mining_values
+                .iter()
+                .take(5)
+                .filter_map(|x| {
+                    Some(format!(
+                        "{}: {} ISK/m3 ({:?}, {:?}, quantity {:?})",
+                        x.ore.name,
+                        x.isk_per_m3()?,
+                        x.quote.kind,
+                        x.quote.freshness,
+                        x.available_units
+                    ))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let skills = if self.state.character.private_context_enabled {
+                format!(
+                    " Mining skill {}, Mining Frigate {}.",
+                    self.mining_profile.mining_skill, self.mining_profile.mining_frigate_skill
+                )
+            } else {
+                " Character skill levels withheld.".into()
+            };
+            let plan = self.mining_plan.as_ref().map_or_else(String::new, |p| {
+                format!(
+                    " Plan: {} m3, net {} ISK, {} ISK/hour; assumptions: {}.",
+                    p.mined_volume.0,
+                    p.net.0,
+                    p.isk_per_hour.0,
+                    p.assumptions.join("; ")
+                )
+            });
+            let mining = format!(
+                "\nEVENTUALLY deterministic mining engine (explain; do not recalculate):\n{ranking}\nProfile: {} m3 hold.{}{plan}\nRegional orders are indicative unless a sale location was confirmed; availability is not live.\n",
+                self.mining_profile.mining_hold.0, skills
+            );
+            if context.len() + mining.len()
+                <= self.context_max_bytes + self.static_context_max_bytes
+            {
+                context.push_str(&mining)
+            }
+        }
         if context.is_empty() {
             prompt
         } else {
@@ -1318,6 +1813,20 @@ impl App {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    self.mining_profile.mining_skill = self
+                        .state
+                        .character
+                        .trained_skills
+                        .iter()
+                        .find(|x| x.0 == 3386)
+                        .map_or(0, |x| x.1.clamp(0, 5) as u8);
+                    self.mining_profile.mining_frigate_skill = self
+                        .state
+                        .character
+                        .trained_skills
+                        .iter()
+                        .find(|x| x.0 == 32918)
+                        .map_or(0, |x| x.1.clamp(0, 5) as u8);
                     self.state.character.total_sp = skills.map(|x| x.total_sp);
                     self.state.character.skill_queue = queue
                         .into_iter()
@@ -1327,6 +1836,28 @@ impl App {
                         .into_iter()
                         .map(|x| (x.date, x.type_id, x.quantity, x.solar_system_id))
                         .collect();
+                    if let (Some(storage), Some(character_id)) =
+                        (self.mining_storage.clone(), self.state.character.active_id)
+                    {
+                        let rows = self
+                            .state
+                            .character
+                            .mining
+                            .iter()
+                            .map(|(date, type_id, quantity, system_id)| {
+                                eventually_storage::MiningLedgerRow {
+                                    character_id,
+                                    date: date.clone(),
+                                    system_id: *system_id,
+                                    type_id: *type_id,
+                                    quantity: *quantity,
+                                }
+                            })
+                            .collect::<Vec<_>>();
+                        tokio::spawn(async move {
+                            let _ = storage.sync_mining_ledger(&rows).await;
+                        });
+                    }
                     self.state.character.last_sync = Some(eventually_storage::unix_now());
                     self.state.character.auth_status = "synchronized".into();
                 }
@@ -1408,6 +1939,67 @@ async fn system_event(client: EsiClient, id: i64, name: String, force: bool) -> 
 }
 
 #[must_use]
+fn default_mining_profile() -> VesselProfile {
+    VesselProfile {
+        name: "Venture baseline".into(),
+        ship_type_id: eventually_mining::VENTURE_TYPE_ID,
+        modules: vec![MiningModule {
+            type_id: eventually_mining::MINER_I_TYPE_ID,
+            quantity: 2,
+        }],
+        mining_hold: CubicMetres(eventually_mining::decimal(4000.0)),
+        mining_skill: 0,
+        mining_frigate_skill: 0,
+        upgrade_type_id: None,
+        fleet_yield_bonus: Percent::ZERO,
+        manual_yield_m3_per_minute: None,
+        source: ValueSource::Estimated,
+    }
+}
+fn ore_from_record(record: eventually_universe::OreRecord) -> eventually_mining::Ore {
+    let group = record
+        .item
+        .group_name
+        .as_deref()
+        .unwrap_or_default()
+        .to_lowercase();
+    let category = if group.contains("ice") {
+        eventually_mining::ResourceCategory::Ice
+    } else if group.contains("moon") {
+        eventually_mining::ResourceCategory::MoonOre
+    } else {
+        eventually_mining::ResourceCategory::AsteroidOre
+    };
+    eventually_mining::Ore {
+        type_id: record.item.id,
+        name: record.item.name,
+        category,
+        unit_volume: CubicMetres(eventually_mining::decimal(
+            record.item.volume.unwrap_or_default(),
+        )),
+        portion_size: u64::try_from(record.item.portion_size).unwrap_or(1),
+        compressed: record
+            .compressed_type_id
+            .map(|id| eventually_mining::CompressedOre {
+                type_id: id,
+                unit_volume: CubicMetres(eventually_mining::decimal(
+                    record.compressed_volume.unwrap_or_default(),
+                )),
+                units_per_raw: 1,
+            }),
+        reprocessing: record
+            .materials
+            .into_iter()
+            .filter_map(|x| {
+                Some(eventually_mining::MaterialYield {
+                    type_id: x.material_type_id,
+                    quantity: u64::try_from(x.quantity).ok()?,
+                })
+            })
+            .collect(),
+    }
+}
+
 pub fn build_public_context(state: &AppState, max_bytes: usize) -> String {
     let mut fields = Vec::new();
     fields.push(format!("current_page: {}", state.page.title()));

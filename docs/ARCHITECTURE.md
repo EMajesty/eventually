@@ -20,6 +20,12 @@ and validate a temporary sibling before atomic activation, so readers keep the
 last known-good release on cancellation or failure. It does not depend on
 Ratatui or application state and never loads the full database into memory.
 
+eventually-mining is a pure domain layer over typed SDE, ESI, character, and
+manual inputs. Decimal money and explicit volume/time/percentage wrappers make
+ore valuation, supported yield mechanics, session planning, processing
+comparisons, ledger aggregation, and upgrade payback deterministic and usable
+without the TUI, network, storage, or AI.
+
 eventually-auth owns discovery, PKCE/state generation, the one-shot loopback
 callback, token exchange, cryptographic JWT verification, refresh
 single-flight, and credential-store interfaces. Secrets never enter core
@@ -89,5 +95,6 @@ layout classes. Resizing changes arrangement only; semantic panel focus and
 authorization tasks remain intact. Private AI context is opt-in and excludes
 credentials by construction. M004 adds an independent SDE effect/event path;
 its progress updates do not reset page focus or block ESI and AI work. Static
-context is bounded and explicitly labeled. Analytics engines and game
-automation remain intentionally absent.
+context is bounded and explicitly labeled. M005 adds mining effects through a
+bounded event channel; ranking and market requests never run in rendering and
+resize does not restart them. Game automation remains intentionally absent.

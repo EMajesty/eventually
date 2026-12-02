@@ -88,6 +88,14 @@ pub struct MaterialOutput {
     pub portion_size: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OreRecord {
+    pub item: Item,
+    pub compressed_type_id: Option<i64>,
+    pub compressed_volume: Option<f64>,
+    pub materials: Vec<MaterialOutput>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatasetInfo {
     pub release: String,

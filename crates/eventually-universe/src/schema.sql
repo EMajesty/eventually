@@ -25,4 +25,5 @@ CREATE TABLE agents(id INTEGER PRIMARY KEY,name TEXT NOT NULL COLLATE NOCASE,cor
 CREATE TABLE blueprints(blueprint_type_id INTEGER NOT NULL,product_type_id INTEGER NOT NULL,product_quantity INTEGER NOT NULL,material_type_id INTEGER NOT NULL,material_quantity INTEGER NOT NULL,time_seconds INTEGER NOT NULL,PRIMARY KEY(blueprint_type_id,product_type_id,material_type_id));
 CREATE TABLE type_materials(source_type_id INTEGER NOT NULL,material_type_id INTEGER NOT NULL,quantity INTEGER NOT NULL,PRIMARY KEY(source_type_id,material_type_id));
 CREATE TABLE type_bonuses(type_id INTEGER NOT NULL,bonus REAL,unit_id INTEGER,importance INTEGER NOT NULL,text TEXT NOT NULL,PRIMARY KEY(type_id,importance,text));
+CREATE TABLE compressed_types(type_id INTEGER PRIMARY KEY,compressed_type_id INTEGER NOT NULL);
 PRAGMA user_version=1;

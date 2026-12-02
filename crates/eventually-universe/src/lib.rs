@@ -42,6 +42,7 @@ const TABLES: &[&str] = &[
     "blueprints",
     "typeMaterials",
     "typeBonus",
+    "compressibleTypes",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -214,11 +215,17 @@ impl SdeManager {
                 .or_else(|_| self.base_url.join(&entry.jsonl.url))
                 .map_err(|e| Error::Invalid(e.to_string()))?;
             let mut response = self.client.get(url).send().await?.error_for_status()?;
-            let expected_hash=response.url().path_segments().and_then(Iterator::last).and_then(|x|x.strip_suffix(".jsonl")).filter(|x|x.len()==64&&x.chars().all(|c|c.is_ascii_hexdigit())).map(str::to_owned);
+            let expected_hash = response
+                .url()
+                .path_segments()
+                .and_then(Iterator::last)
+                .and_then(|x| x.strip_suffix(".jsonl"))
+                .filter(|x| x.len() == 64 && x.chars().all(|c| c.is_ascii_hexdigit()))
+                .map(str::to_owned);
             let path = work.path().join(format!("{table}.jsonl"));
             let mut output = fs::File::create(path).await?;
             let mut bytes = 0;
-            let mut digest=Sha256::new();
+            let mut digest = Sha256::new();
             while let Some(chunk) = response.chunk().await? {
                 if cancel.is_cancelled() {
                     return Err(Error::Cancelled);
@@ -233,7 +240,16 @@ impl SdeManager {
                     bytes,
                 });
             }
-            if let Some(expected)=expected_hash { let actual=digest.finalize().iter().map(|b|format!("{b:02x}")).collect::<String>(); if actual!=expected { return Err(Error::Invalid(format!("{table} SHA-256 mismatch"))); } }
+            if let Some(expected) = expected_hash {
+                let actual = digest
+                    .finalize()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
+                if actual != expected {
+                    return Err(Error::Invalid(format!("{table} SHA-256 mismatch")));
+                }
+            }
         }
         let replacement = work.path().join("universe.sqlite3");
         import_directory(
@@ -590,6 +606,11 @@ async fn insert(
                 }
             }
         }
+        "compressibleTypes" => q!(
+            "INSERT OR REPLACE INTO compressed_types VALUES(?,?)",
+            id(v, "typeID"),
+            id(v, "compressedTypeID")
+        ),
         "blueprints" => {
             let bid = id(v, "blueprintTypeID");
             if let Some(activity) = v.pointer("/activities/manufacturing") {
@@ -817,6 +838,45 @@ impl UniverseDb {
     pub async fn reprocessing_outputs(&self, id: i64) -> Result<Vec<MaterialOutput>> {
         Ok(sqlx::query("SELECT m.source_type_id,m.material_type_id,m.quantity,t.portion_size FROM type_materials m JOIN types t ON t.id=m.source_type_id WHERE m.source_type_id=?").bind(id).fetch_all(&self.pool).await?.into_iter().map(|r|MaterialOutput{source_type_id:r.get(0),material_type_id:r.get(1),quantity:r.get(2),portion_size:r.get(3)}).collect())
     }
+    pub async fn ores(&self) -> Result<Vec<OreRecord>> {
+        let ids=sqlx::query_scalar::<_,i64>("SELECT t.id FROM types t JOIN groups g ON g.id=t.group_id WHERE g.category_id=25 AND t.published=1 AND NOT EXISTS(SELECT 1 FROM compressed_types c WHERE c.compressed_type_id=t.id) ORDER BY t.name").fetch_all(&self.pool).await?;
+        let mut ores = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(item) = self.item(id).await? {
+                let compressed_type_id = sqlx::query_scalar::<_, i64>(
+                    "SELECT compressed_type_id FROM compressed_types WHERE type_id=?",
+                )
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+                let compressed_volume = if let Some(cid) = compressed_type_id {
+                    sqlx::query_scalar::<_, Option<f64>>("SELECT volume FROM types WHERE id=?")
+                        .bind(cid)
+                        .fetch_optional(&self.pool)
+                        .await?
+                        .flatten()
+                } else {
+                    None
+                };
+                ores.push(OreRecord {
+                    item,
+                    compressed_type_id,
+                    compressed_volume,
+                    materials: self.reprocessing_outputs(id).await?,
+                });
+            }
+        }
+        Ok(ores)
+    }
+    pub async fn dogma_value(&self, type_id: i64, attribute_id: i64) -> Result<Option<f64>> {
+        Ok(sqlx::query_scalar(
+            "SELECT value FROM type_attributes WHERE type_id=? AND attribute_id=?",
+        )
+        .bind(type_id)
+        .bind(attribute_id)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
 }
 
 #[cfg(test)]
@@ -829,12 +889,14 @@ mod tests {
             (
                 "categories",
                 r#"{"categoryID":6,"name":{"en":"Ship"},"published":true}
-{"categoryID":16,"name":{"en":"Skill"},"published":true}"#,
+{"categoryID":16,"name":{"en":"Skill"},"published":true}
+{"categoryID":25,"name":{"en":"Asteroid"},"published":true}"#,
             ),
             (
                 "groups",
                 r#"{"groupID":25,"categoryID":6,"name":{"en":"Frigate"},"published":true}
-{"groupID":257,"categoryID":16,"name":{"en":"Spaceship Command"},"published":true}"#,
+{"groupID":257,"categoryID":16,"name":{"en":"Spaceship Command"},"published":true}
+{"groupID":450,"categoryID":25,"name":{"en":"Veldspar"},"published":true}"#,
             ),
             (
                 "types",
@@ -842,7 +904,9 @@ mod tests {
 {"typeID":3300,"groupID":257,"name":{"en":"Gunnery"},"description":{"en":"Turret skill"},"volume":0.01,"portionSize":1,"published":true}
 {"typeID":3301,"groupID":257,"name":{"en":"Small Projectile Turret"},"description":{"en":"Weapon skill"},"volume":0.01,"portionSize":1,"published":true}
 {"typeID":681,"groupID":25,"name":{"en":"Rifter Blueprint"},"description":{"en":"Blueprint"},"portionSize":1,"published":true}
-{"typeID":34,"groupID":25,"name":{"en":"Tritanium"},"description":{"en":"Mineral"},"portionSize":1,"published":true}"#,
+{"typeID":34,"groupID":25,"name":{"en":"Tritanium"},"description":{"en":"Mineral"},"portionSize":1,"published":true}
+{"typeID":1230,"groupID":450,"name":{"en":"Veldspar"},"description":{"en":"Ore"},"volume":0.1,"portionSize":100,"published":true}
+{"typeID":62516,"groupID":450,"name":{"en":"Compressed Veldspar"},"description":{"en":"Compressed ore"},"volume":0.01,"portionSize":1,"published":true}"#,
             ),
             (
                 "dogmaAttributes",
@@ -878,7 +942,12 @@ mod tests {
             ),
             (
                 "typeMaterials",
-                r#"{"typeID":587,"materials":[{"materialTypeID":34,"quantity":123}]}"#,
+                r#"{"typeID":587,"materials":[{"materialTypeID":34,"quantity":123}]}
+{"typeID":1230,"materials":[{"materialTypeID":34,"quantity":400}]}"#,
+            ),
+            (
+                "compressibleTypes",
+                r#"{"typeID":1230,"compressedTypeID":62516}"#,
             ),
         ];
         for (name, data) in files {
@@ -974,6 +1043,11 @@ mod tests {
         );
         let output = db.reprocessing_outputs(587).await.unwrap();
         assert_eq!((output[0].quantity, output[0].portion_size), (123, 1));
+        let ores = db.ores().await.unwrap();
+        assert_eq!(ores.len(), 1);
+        let raw = ores.iter().find(|x| x.item.id == 1230).unwrap();
+        assert_eq!(raw.compressed_type_id, Some(62516));
+        assert_eq!(raw.materials[0].quantity, 400);
     }
     #[tokio::test]
     async fn rejects_malformed_and_cancelled_imports() {

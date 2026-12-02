@@ -16,6 +16,8 @@ inspection, automated game input, credential capture, or secret logging.
   and credential abstractions. It must not depend on the TUI.
 - eventually-universe: official SDE lifecycle, replaceable static SQLite
   database, typed offline queries, search, skill traversal, and universe graph.
+- eventually-mining: deterministic fixed-point mining calculations. It owns no
+  I/O, application state, or Ratatui types.
 - Keep the flow unidirectional: input → action → state/effect → event.
 - Rendering performs no I/O. Every async operation reports completion or error.
 - Use bounded channels/buffers and make dependencies injectable.
@@ -43,6 +45,10 @@ inspection, automated game input, credential capture, or secret logging.
   and unrelated origins.
 - Every primary section uses the shared thin bordered panel style. Focus uses
   a bright border and must survive refresh and layout-class changes.
+- Keep mining units, price provenance, freshness, completeness, and assumptions
+  explicit. A regional indicative order is not station-local execution.
+- Mining calculations remain usable without AI; AI may explain bounded engine
+  output but must not replace deterministic calculations.
 
 ## Required checks
 

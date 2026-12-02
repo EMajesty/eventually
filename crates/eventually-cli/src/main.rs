@@ -58,6 +58,11 @@ enum Command {
     Skill { name: String },
     /// Search for an NPC agent.
     Agent { name: String },
+    /// Run deterministic mining analysis without starting the TUI.
+    Mine {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 #[derive(Debug, Subcommand)]
 enum SdeCommand {
@@ -87,6 +92,7 @@ async fn main() -> Result<()> {
             Command::Ship { name } => headless_static(name, Some(EntityKind::Ship)).await,
             Command::Skill { name } => headless_static(name, Some(EntityKind::Skill)).await,
             Command::Agent { name } => headless_static(name, Some(EntityKind::Agent)).await,
+            Command::Mine { args } => headless_mine(&config, args).await,
             command => headless_esi(&config, cli.demo, command).await,
         };
     }
@@ -150,9 +156,40 @@ async fn main() -> Result<()> {
             }
         }
         app = app.with_sde_manager(sde_manager(&config)?);
+        app = app.with_mining_storage(Storage::open(&Config::database_path()?).await?);
+        app = app.with_mining_profile(mining_profile(&config));
+        app = app.with_mining_assumptions(
+            config.mining.travel_seconds,
+            config.mining.unload_seconds,
+            config.mining.uptime_percent,
+            config.mining.sales_tax_percent,
+        );
+        app = app.with_mining_availability(config.mining.available_ore_names.clone());
         app.initial_refresh();
     }
     eventually_tui::run(app).await.context("terminal UI")
+}
+fn mining_profile(config: &Config) -> eventually_mining::VesselProfile {
+    let x = &config.mining;
+    eventually_mining::VesselProfile {
+        name: "configured vessel".into(),
+        ship_type_id: x.ship_type_id,
+        modules: vec![eventually_mining::MiningModule {
+            type_id: x.module_type_id,
+            quantity: x.module_count,
+        }],
+        mining_hold: eventually_mining::CubicMetres(eventually_mining::decimal(x.hold_m3)),
+        mining_skill: 0,
+        mining_frigate_skill: 0,
+        upgrade_type_id: x.upgrade_type_id,
+        fleet_yield_bonus: eventually_mining::Percent(eventually_mining::decimal(
+            x.fleet_yield_bonus_percent,
+        )),
+        manual_yield_m3_per_minute: x
+            .manual_yield_m3_per_minute
+            .map(|v| eventually_mining::CubicMetres(eventually_mining::decimal(v))),
+        source: eventually_mining::ValueSource::Manual,
+    }
 }
 
 fn sde_manager(config: &Config) -> Result<SdeManager> {
@@ -218,6 +255,77 @@ async fn headless_static(name: String, kind: Option<EntityKind>) -> Result<()> {
     } else {
         println!("{} ({}) · {:?}", found.name, found.id, found.kind);
     }
+    Ok(())
+}
+async fn headless_mine(config: &Config, args: Vec<String>) -> Result<()> {
+    use eventually_core::{Command as CoreCommand, CommandRegistry};
+    use eventually_mining::*;
+    let source = format!("mine {}", args.join(" "));
+    let command = CommandRegistry::default().parse(&source)?.command;
+    let CoreCommand::Mine(command) = command else {
+        unreachable!()
+    };
+    let profile = VesselProfile {
+        name: "Venture baseline".into(),
+        ship_type_id: VENTURE_TYPE_ID,
+        modules: vec![MiningModule {
+            type_id: MINER_I_TYPE_ID,
+            quantity: 2,
+        }],
+        mining_hold: CubicMetres(decimal(4000.0)),
+        mining_skill: 0,
+        mining_frigate_skill: 0,
+        upgrade_type_id: None,
+        fleet_yield_bonus: Percent::ZERO,
+        manual_yield_m3_per_minute: None,
+        source: ValueSource::Estimated,
+    };
+    match command {
+        eventually_core::command::MiningCommand::Profile => {
+            let y = venture_yield(&profile)?;
+            println!(
+                "Venture baseline: {} m³/cycle · {} m³/min · {} m³/hour · hold fills in {}s",
+                y.per_cycle.0, y.per_minute.0, y.per_hour.0, y.fill_time.0
+            )
+        }
+        eventually_core::command::MiningCommand::Ores => {
+            let db = UniverseDb::open(Config::universe_database_path()?).await?;
+            let prices = make_esi(config).await?.market_prices(false).await?;
+            let mut rows = Vec::new();
+            for record in db.ores().await? {
+                if let (Some(volume), Some(price)) = (
+                    record.item.volume,
+                    prices
+                        .data
+                        .iter()
+                        .find(|x| x.type_id == record.item.id)
+                        .and_then(|x| x.average_price.or(x.adjusted_price)),
+                ) {
+                    if volume > 0.0 {
+                        rows.push((price / volume, record.item.name, price, volume))
+                    }
+                }
+            }
+            rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (row, name, price, volume) in rows.into_iter().take(30) {
+                println!("{name:<24} {row:>12.2} ISK/m³ · reference {price:.2} · {volume} m³")
+            }
+            eprintln!("Reference valuation only; not an executable regional order.")
+        }
+        eventually_core::command::MiningCommand::Plan {
+            duration_minutes, ..
+        } => {
+            let y = venture_yield(&profile)?;
+            println!(
+                "{} minute baseline: up to {} m³ before travel/unloading assumptions; use the TUI with :mine ores for market-valued planning",
+                duration_minutes,
+                y.per_minute.0 * rust_decimal::Decimal::from(duration_minutes)
+            )
+        }
+        other => anyhow::bail!(
+            "headless mining subcommand {other:?} is available in the interactive workspace"
+        ),
+    };
     Ok(())
 }
 
@@ -329,6 +437,7 @@ async fn headless_esi(config: &Config, demo: bool, command: Command) -> Result<(
         | Command::Ship { .. }
         | Command::Skill { .. }
         | Command::Agent { .. } => unreachable!(),
+        Command::Mine { .. } => unreachable!(),
     }
     Ok(())
 }

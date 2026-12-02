@@ -35,7 +35,8 @@ complete production download was intentionally not performed in CI.
 Schema version 1 stores categories, groups, market groups, item types, dogma
 attributes/effects, type dogma, skill requirements, regions, constellations,
 systems, stargates, NPC stations/corporations/factions/agents, blueprints,
-manufacturing inputs/outputs/times, reprocessing materials, and type bonuses.
+manufacturing inputs/outputs/times, reprocessing materials, compression
+relationships, and type bonuses.
 Stable CCP numeric IDs are join keys. Name indexes and FTS5 support offline
 exact, case-insensitive, prefix, and fuzzy-ranked search without loading the
 database into memory.

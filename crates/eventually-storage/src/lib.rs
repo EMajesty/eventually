@@ -54,6 +54,21 @@ impl CacheEntry {
 pub struct Storage {
     pool: SqlitePool,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MiningLedgerRow {
+    pub character_id: i64,
+    pub date: String,
+    pub system_id: i64,
+    pub type_id: i64,
+    pub quantity: i64,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredMiningSession {
+    pub id: i64,
+    pub character_id: i64,
+    pub started_at: i64,
+    pub stopped_at: Option<i64>,
+}
 
 impl Storage {
     pub async fn open(path: &Path) -> Result<Self, StorageError> {
@@ -150,6 +165,71 @@ impl Storage {
             .fetch_optional(&self.pool)
             .await?)
     }
+    pub async fn sync_mining_ledger(&self, rows: &[MiningLedgerRow]) -> Result<u64, StorageError> {
+        let mut tx = self.pool.begin().await?;
+        let mut changed = 0;
+        for row in rows {
+            changed+=sqlx::query("INSERT INTO mining_ledger(character_id,date,system_id,type_id,quantity) VALUES(?,?,?,?,?) ON CONFLICT(character_id,date,system_id,type_id) DO UPDATE SET quantity=excluded.quantity WHERE quantity<>excluded.quantity").bind(row.character_id).bind(&row.date).bind(row.system_id).bind(row.type_id).bind(row.quantity).execute(&mut *tx).await?.rows_affected();
+        }
+        tx.commit().await?;
+        Ok(changed)
+    }
+    pub async fn mining_ledger(
+        &self,
+        character_id: i64,
+    ) -> Result<Vec<MiningLedgerRow>, StorageError> {
+        Ok(sqlx::query("SELECT character_id,date,system_id,type_id,quantity FROM mining_ledger WHERE character_id=? ORDER BY date DESC,type_id").bind(character_id).fetch_all(&self.pool).await?.into_iter().map(|r|MiningLedgerRow{character_id:r.get(0),date:r.get(1),system_id:r.get(2),type_id:r.get(3),quantity:r.get(4)}).collect())
+    }
+    pub async fn start_mining_session(
+        &self,
+        character_id: i64,
+        now: i64,
+    ) -> Result<StoredMiningSession, StorageError> {
+        let result =
+            sqlx::query("INSERT INTO mining_sessions(character_id,started_at) VALUES(?,?)")
+                .bind(character_id)
+                .bind(now)
+                .execute(&self.pool)
+                .await?;
+        Ok(StoredMiningSession {
+            id: result.last_insert_rowid(),
+            character_id,
+            started_at: now,
+            stopped_at: None,
+        })
+    }
+    pub async fn stop_mining_session(
+        &self,
+        character_id: i64,
+        now: i64,
+    ) -> Result<Option<StoredMiningSession>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id,started_at FROM mining_sessions WHERE character_id=? AND stopped_at IS NULL",
+        )
+        .bind(character_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let id: i64 = row.get(0);
+        let started: i64 = row.get(1);
+        sqlx::query("UPDATE mining_sessions SET stopped_at=? WHERE id=?")
+            .bind(now)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(Some(StoredMiningSession {
+            id,
+            character_id,
+            started_at: started,
+            stopped_at: Some(now),
+        }))
+    }
+    pub async fn active_mining_session(
+        &self,
+        character_id: i64,
+    ) -> Result<Option<StoredMiningSession>, StorageError> {
+        Ok(sqlx::query("SELECT id,started_at,stopped_at FROM mining_sessions WHERE character_id=? AND stopped_at IS NULL").bind(character_id).fetch_optional(&self.pool).await?.map(|r|StoredMiningSession{id:r.get(0),character_id,started_at:r.get(1),stopped_at:r.get(2)}))
+    }
 }
 
 #[must_use]
@@ -216,5 +296,40 @@ mod tests {
         let mut e = entry();
         e.last_error = Some("down".into());
         assert_eq!(e.payload, b"{}");
+    }
+    #[tokio::test]
+    async fn mining_ledger_is_idempotent_and_sessions_persist() {
+        let db = Storage::memory().await.unwrap();
+        let row = MiningLedgerRow {
+            character_id: 7,
+            date: "2026-12-01".into(),
+            system_id: 30000142,
+            type_id: 1230,
+            quantity: 100,
+        };
+        assert_eq!(
+            db.sync_mining_ledger(std::slice::from_ref(&row))
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.sync_mining_ledger(std::slice::from_ref(&row))
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(db.mining_ledger(7).await.unwrap(), vec![row]);
+        db.start_mining_session(7, 100).await.unwrap();
+        assert!(db.start_mining_session(7, 101).await.is_err());
+        assert!(db.active_mining_session(7).await.unwrap().is_some());
+        assert_eq!(
+            db.stop_mining_session(7, 200)
+                .await
+                .unwrap()
+                .unwrap()
+                .stopped_at,
+            Some(200)
+        );
     }
 }

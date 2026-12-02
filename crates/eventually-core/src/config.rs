@@ -66,6 +66,40 @@ pub struct SdeSettings {
     pub context_enabled: bool,
     pub context_max_bytes: usize,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MiningSettings {
+    pub ship_type_id: i64,
+    pub module_type_id: i64,
+    pub module_count: u8,
+    pub hold_m3: f64,
+    pub upgrade_type_id: Option<i64>,
+    pub fleet_yield_bonus_percent: f64,
+    pub manual_yield_m3_per_minute: Option<f64>,
+    pub uptime_percent: f64,
+    pub travel_seconds: u64,
+    pub unload_seconds: u64,
+    pub sales_tax_percent: f64,
+    pub available_ore_names: Vec<String>,
+}
+impl Default for MiningSettings {
+    fn default() -> Self {
+        Self {
+            ship_type_id: 32880,
+            module_type_id: 483,
+            module_count: 2,
+            hold_m3: 4000.0,
+            upgrade_type_id: None,
+            fleet_yield_bonus_percent: 0.0,
+            manual_yield_m3_per_minute: None,
+            uptime_percent: 85.0,
+            travel_seconds: 600,
+            unload_seconds: 60,
+            sales_tax_percent: 3.6,
+            available_ore_names: vec![],
+        }
+    }
+}
 impl Default for SdeSettings {
     fn default() -> Self {
         Self {
@@ -153,6 +187,7 @@ pub struct Config {
     pub esi: EsiSettings,
     pub auth: AuthSettings,
     pub sde: SdeSettings,
+    pub mining: MiningSettings,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -165,6 +200,7 @@ impl Default for Config {
             esi: EsiSettings::default(),
             auth: AuthSettings::default(),
             sde: SdeSettings::default(),
+            mining: MiningSettings::default(),
         }
     }
 }
@@ -237,6 +273,14 @@ impl Config {
         if self.sde.max_line_bytes < 1024 || self.sde.context_max_bytes < 256 {
             return Err(ConfigError::Validation(
                 "SDE limits are inconsistent".into(),
+            ));
+        }
+        if self.mining.hold_m3 <= 0.0
+            || self.mining.module_count == 0
+            || !(0.0..=100.0).contains(&self.mining.uptime_percent)
+        {
+            return Err(ConfigError::Validation(
+                "mining hold, module count, or uptime is invalid".into(),
             ));
         }
         Ok(())

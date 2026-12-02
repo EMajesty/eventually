@@ -46,5 +46,20 @@ max_line_bytes = 16777216
 context_enabled = true
 context_max_bytes = 4096
 
+[mining]
+ship_type_id = 32880 # Venture
+module_type_id = 483 # Miner I
+module_count = 2
+hold_m3 = 4000.0
+# upgrade_type_id = 22542 # Mining Laser Upgrade I
+fleet_yield_bonus_percent = 0.0
+# manual_yield_m3_per_minute = 120.0
+uptime_percent = 85.0
+travel_seconds = 600
+unload_seconds = 60
+sales_tax_percent = 3.6
+# Explicit observations only; EVENTUALLY does not detect belt contents.
+available_ore_names = ["Veldspar"]
+
 [keybindings]
 # "normal.z" = "dashboard"

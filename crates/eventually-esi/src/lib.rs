@@ -348,6 +348,43 @@ impl EsiClient {
         }
         Ok(pages)
     }
+    pub async fn market_orders_for_type(
+        &self,
+        region: i64,
+        type_id: i64,
+        max_pages: u32,
+        force: bool,
+    ) -> Result<Vec<Cached<Vec<models::MarketOrder>>>, EsiError> {
+        let mut pages = Vec::new();
+        for page in 1..=max_pages.max(1) {
+            let value: Cached<Vec<models::MarketOrder>> = self
+                .get(
+                    &format!(
+                        "/markets/{region}/orders?order_type=buy&page={page}&type_id={type_id}"
+                    ),
+                    force,
+                )
+                .await?;
+            let done = value.data.is_empty();
+            pages.push(value);
+            if done {
+                break;
+            }
+        }
+        Ok(pages)
+    }
+    pub async fn market_orders_for_type_all(
+        &self,
+        region: i64,
+        type_id: i64,
+        force: bool,
+    ) -> Result<Cached<Vec<models::MarketOrder>>, EsiError> {
+        self.get(
+            &format!("/markets/{region}/orders?order_type=all&page=1&type_id={type_id}"),
+            force,
+        )
+        .await
+    }
     pub async fn market_history(
         &self,
         region: i64,

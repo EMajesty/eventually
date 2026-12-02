@@ -674,38 +674,90 @@ fn skills(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
     );
 }
 fn mining(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
-    let c = &app.state.character;
-    let summary = format!(
-        "Character  {}\nLedger rows {}\nFreshness  {}",
-        active_name(app).unwrap_or("UNAVAILABLE"),
-        c.mining.len(),
-        if c.last_sync.is_some() {
-            "CACHED ESI"
-        } else {
-            "UNAVAILABLE"
-        }
-    );
-    let rows = if c.mining.is_empty() {
-        "No mining ledger data available.".into()
+    let ranking = if app.mining_values.is_empty() {
+        "No ranking loaded. Select a region, then run :mine ores.\nReference prices are never silently substituted for executable prices.".into()
     } else {
-        c.mining
+        app.mining_values
             .iter()
+            .enumerate()
             .take(100)
-            .map(|(date, type_id, quantity, system)| {
-                format!("{date} · type {type_id} · {quantity} units · system {system}")
+            .map(|(i, x)| {
+                format!(
+                    "{} {:<20} {:>10.2} ISK/m³ · {} · {:?} · {}",
+                    if i == app.state.selected { "▶" } else { " " },
+                    x.ore.name,
+                    x.isk_per_m3().unwrap_or_default(),
+                    x.available_units
+                        .map_or_else(|| "qty —".into(), |v| format!("qty {v}")),
+                    x.quote.kind,
+                    if x.confirmed_available {
+                        "availability confirmed"
+                    } else {
+                        "availability unknown"
+                    }
+                )
             })
             .collect::<Vec<_>>()
             .join("\n")
     };
-    panels(
-        frame,
-        area,
-        class,
-        &summary,
-        &rows,
-        ("mining ledger", "entries"),
-        app,
-    );
+    let profile = &app.mining_profile;
+    let vessel=app.mining_yield.as_ref().map_or_else(||format!("{}\nShip type {} · modules {}\nHold {} m³\nMining {} · Mining Frigate {}\nYield not calculated; :mine profile",profile.name,profile.ship_type_id,profile.modules.iter().map(|x|x.quantity as u32).sum::<u32>(),profile.mining_hold.0,profile.mining_skill,profile.mining_frigate_skill),|y|format!("{}\nHold {} m³ · skills {}/{}\n{} m³/cycle · {} m³/min\n{} m³/hour · fill {}s\n{}",profile.name,profile.mining_hold.0,profile.mining_skill,profile.mining_frigate_skill,y.per_cycle.0,y.per_minute.0,y.per_hour.0,y.fill_time.0,y.limitations.join("; ")));
+    let operation = if !app.mining_detail.is_empty() {
+        app.mining_detail.clone()
+    } else if let Some(p) = &app.mining_plan {
+        format!(
+            "SESSION PLAN\nVolume {} m³ · mining {}s\nTrips {}\nGross {} ISK · net {} ISK\n{} ISK/hour\n{}",
+            p.mined_volume.0,
+            p.mining_time.0,
+            p.unloading_trips,
+            p.gross.0,
+            p.net.0,
+            p.isk_per_hour.0,
+            p.assumptions.join("; ")
+        )
+    } else {
+        format!(
+            "Subview: {}\n\n:mine plan --duration 60m [--ore NAME]\n:mine ledger\n:mine upgrades\n:mine locations --jumps 5\n:mine session start|stop|status\n\nAvailability is manual; no belt contents are inferred.",
+            app.mining_view
+        )
+    };
+    if class == LayoutClass::Expanded {
+        let cols = Layout::horizontal([
+            Constraint::Percentage(45),
+            Constraint::Percentage(27),
+            Constraint::Percentage(28),
+        ])
+        .split(area);
+        frame.render_widget(
+            Paragraph::new(ranking)
+                .block(panel_block("ore ranking", app.state.panel % 3 == 0, app))
+                .wrap(Wrap { trim: false })
+                .scroll((app.state.scroll, 0)),
+            cols[0],
+        );
+        frame.render_widget(
+            Paragraph::new(operation)
+                .block(panel_block("operation", app.state.panel % 3 == 1, app))
+                .wrap(Wrap { trim: false }),
+            cols[1],
+        );
+        frame.render_widget(
+            Paragraph::new(vessel)
+                .block(panel_block("vessel", app.state.panel % 3 == 2, app))
+                .wrap(Wrap { trim: false }),
+            cols[2],
+        );
+    } else {
+        panels(
+            frame,
+            area,
+            class,
+            &ranking,
+            &format!("{operation}\n\n{vessel}"),
+            ("ore ranking", "operation / vessel"),
+            app,
+        );
+    }
 }
 fn optional(v: Option<u64>) -> String {
     v.map_or_else(|| "UNAVAILABLE".into(), |x| x.to_string())
@@ -854,6 +906,41 @@ mod tests {
                 portion_size: 1,
                 published: true,
             });
+            terminal.draw(|frame| render(frame, &app)).unwrap();
+        }
+    }
+
+    #[test]
+    fn mining_workspace_renders_compact_standard_expanded() {
+        for (w, h) in [(32, 20), (40, 60), (60, 80), (100, 60), (160, 50)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let mut app = App::new(
+                AppState::new(Page::Mining, true),
+                InputEngine::default(),
+                Arc::new(MockBackend),
+            );
+            app.mining_values = vec![eventually_mining::OreValuation {
+                ore: eventually_mining::Ore {
+                    type_id: 1230,
+                    name: "Very Long Veldspar Variant Name".into(),
+                    category: eventually_mining::ResourceCategory::AsteroidOre,
+                    unit_volume: eventually_mining::CubicMetres(eventually_mining::decimal(0.1)),
+                    portion_size: 100,
+                    compressed: None,
+                    reprocessing: vec![],
+                },
+                quote: eventually_mining::PriceQuote {
+                    type_id: 1230,
+                    unit_price: eventually_mining::Isk(eventually_mining::decimal(20.0)),
+                    location_id: Some(60003760),
+                    freshness: eventually_mining::Freshness::Cached,
+                    completeness: eventually_mining::Completeness::Partial,
+                    kind: eventually_mining::ValuationKind::RegionalIndicative,
+                },
+                available_units: Some(1000),
+                confirmed_available: false,
+            }];
             terminal.draw(|frame| render(frame, &app)).unwrap();
         }
     }

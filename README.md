@@ -1,9 +1,9 @@
 # EVENTUALLY
 
 EVENTUALLY is a keyboard-driven, advisory EVE Online operations and
-intelligence terminal. M004 adds an offline official static universe database,
-item/ship/skill intelligence, and local graph and industry foundations to the
-authenticated, cached ESI application. It never automates
+intelligence terminal. M005 adds deterministic mining economics—SDE-backed ore
+data, cached ESI valuations, Venture yield modelling, session plans, ledger
+analysis, and upgrade comparisons—to the authenticated application. It never automates
 gameplay or inspects the game client.
 
 ## Quick start
@@ -63,10 +63,14 @@ startup:
     cargo run -p eventually-cli -- sde install
     cargo run -p eventually-cli -- item "Rifter"
     cargo run -p eventually-cli -- ship "Venture"
+    cargo run -p eventually-cli -- mine ores
+    cargo run -p eventually-cli -- mine plan --duration 60m
 
 In the TUI use `Space u` for SDE management, `Space e` for item intelligence,
 and `:item`, `:ship`, `:skill`, or `:agent` to inspect installed data. Static
 queries work offline after import. See [SDE](docs/SDE.md) for details.
+Mining assumptions, supported mechanics, and limitations are documented in
+[Mining intelligence](docs/MINING.md).
 
 ## Adaptive terminal layout
 

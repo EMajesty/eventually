@@ -1,0 +1,15 @@
+[package]
+name = "eventually-mining"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+eventually-universe = { path = "../eventually-universe" }
+rust_decimal.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

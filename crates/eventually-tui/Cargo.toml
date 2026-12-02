@@ -13,12 +13,14 @@ eventually-core = { path = "../eventually-core" }
 eventually-esi = { path = "../eventually-esi" }
 eventually-storage = { path = "../eventually-storage" }
 eventually-universe = { path = "../eventually-universe" }
+eventually-mining = { path = "../eventually-mining" }
 futures.workspace = true
 ratatui.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 unicode-width.workspace = true
+rust_decimal.workspace = true
 
 [lints]
 workspace = true

@@ -44,7 +44,29 @@ pub enum Command {
     Ship(String),
     Skill(String),
     Agent(String),
+    Mine(MiningCommand),
     Quit,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MiningCommand {
+    Overview,
+    Ores,
+    Ore(String),
+    Profile,
+    Plan {
+        duration_minutes: u64,
+        ore: Option<String>,
+    },
+    Compare(String, String),
+    Refine(String),
+    Upgrades,
+    Ledger,
+    Locations {
+        jumps: u16,
+    },
+    SessionStart,
+    SessionStop,
+    SessionStatus,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedCommand {
@@ -193,6 +215,7 @@ impl CommandRegistry {
                     _ => Command::Agent(value),
                 }
             }
+            "mine" => Command::Mine(parse_mine(&args[1..])?),
             "q" | "quit" => Command::Quit,
             _ => return Err(CommandError::Unknown(name.clone())),
         };
@@ -207,7 +230,7 @@ impl CommandRegistry {
     }
     #[must_use]
     pub fn complete(&self, input: &str) -> Vec<String> {
-        const NAMES: [&str; 47] = [
+        const NAMES: [&str; 58] = [
             "help",
             "dashboard",
             "market",
@@ -255,6 +278,17 @@ impl CommandRegistry {
             "ship",
             "skill",
             "agent",
+            "mine",
+            "mine ores",
+            "mine ore",
+            "mine profile",
+            "mine plan --duration",
+            "mine compare",
+            "mine refine",
+            "mine upgrades",
+            "mine ledger",
+            "mine locations --jumps",
+            "mine session",
         ];
         let s = input.trim_start_matches(':');
         NAMES
@@ -266,6 +300,92 @@ impl CommandRegistry {
     pub fn history(&self) -> impl Iterator<Item = &str> {
         self.history.iter().map(String::as_str)
     }
+}
+fn parse_mine(args: &[String]) -> Result<MiningCommand, CommandError> {
+    let Some(action) = args.first().map(String::as_str) else {
+        return Ok(MiningCommand::Overview);
+    };
+    let value = |from: usize| args.get(from..).unwrap_or_default().join(" ");
+    Ok(match action {
+        "ores" => MiningCommand::Ores,
+        "ore" => {
+            let name = value(1);
+            if name.is_empty() {
+                return Err(CommandError::Invalid("mine ore requires a name".into()));
+            }
+            MiningCommand::Ore(name)
+        }
+        "profile" => MiningCommand::Profile,
+        "plan" => {
+            let mut duration = None;
+            let mut ore = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--duration" => {
+                        i += 1;
+                        duration = args.get(i).and_then(|x| parse_duration_minutes(x))
+                    }
+                    "--ore" => {
+                        i += 1;
+                        ore = args.get(i).cloned()
+                    }
+                    x => {
+                        return Err(CommandError::Invalid(format!(
+                            "unknown mine plan argument '{x}'"
+                        )));
+                    }
+                }
+                i += 1
+            }
+            MiningCommand::Plan {
+                duration_minutes: duration.ok_or_else(|| {
+                    CommandError::Invalid("mine plan requires --duration such as 60m".into())
+                })?,
+                ore,
+            }
+        }
+        "compare" if args.len() == 3 => MiningCommand::Compare(args[1].clone(), args[2].clone()),
+        "refine" => {
+            let name = value(1);
+            if name.is_empty() {
+                return Err(CommandError::Invalid("mine refine requires an ore".into()));
+            }
+            MiningCommand::Refine(name)
+        }
+        "upgrades" => MiningCommand::Upgrades,
+        "ledger" => MiningCommand::Ledger,
+        "locations" => {
+            let jumps = args
+                .windows(2)
+                .find(|x| x[0] == "--jumps")
+                .and_then(|x| x[1].parse().ok())
+                .unwrap_or(5);
+            MiningCommand::Locations { jumps }
+        }
+        "session" => match args.get(1).map(String::as_str) {
+            Some("start") => MiningCommand::SessionStart,
+            Some("stop") => MiningCommand::SessionStop,
+            Some("status") => MiningCommand::SessionStatus,
+            _ => {
+                return Err(CommandError::Invalid(
+                    "mine session expects start, stop, or status".into(),
+                ));
+            }
+        },
+        _ => return Err(CommandError::Invalid("unknown mine subcommand".into())),
+    })
+}
+fn parse_duration_minutes(value: &str) -> Option<u64> {
+    value
+        .strip_suffix('m')
+        .and_then(|x| x.parse().ok())
+        .or_else(|| {
+            value
+                .strip_suffix('h')
+                .and_then(|x| x.parse::<u64>().ok())
+                .map(|x| x * 60)
+        })
 }
 fn tokenize(s: &str) -> Result<Vec<String>, CommandError> {
     let mut out = vec![];
@@ -386,5 +506,23 @@ mod tests {
         );
         assert!(r.parse(":item").is_err());
         assert!(r.complete(":sde ").contains(&":sde status".into()));
+    }
+    #[test]
+    fn mining_commands_validate() {
+        let mut r = CommandRegistry::default();
+        assert_eq!(
+            r.parse(":mine plan --duration 90m --ore Veldspar")
+                .unwrap()
+                .command,
+            Command::Mine(MiningCommand::Plan {
+                duration_minutes: 90,
+                ore: Some("Veldspar".into())
+            })
+        );
+        assert_eq!(
+            r.parse(":mine compare Veldspar Scordite").unwrap().command,
+            Command::Mine(MiningCommand::Compare("Veldspar".into(), "Scordite".into()))
+        );
+        assert!(r.parse(":mine plan").is_err());
     }
 }

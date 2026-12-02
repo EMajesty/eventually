@@ -44,3 +44,10 @@ Static data: `:sde status`, `:sde check`, `:sde install`, `:sde update`,
 Authentication: `:login`, `:characters`, `:character <name>`,
 `:character info`, `:auth status`, `:auth scopes`, `:auth renew`, and
 `:logout confirm`. Escape cancels an active authorization without exiting.
+
+Mining: `:mine ores`, `:mine ore <name>`, `:mine profile`,
+`:mine plan --duration 60m [--ore <name>]`, `:mine compare <ore> <ore>`,
+`:mine refine <ore>`, `:mine upgrades`, `:mine ledger`,
+`:mine locations --jumps 5`, and `:mine session start|stop|status`.
+The mining workspace uses the shared `j/k`, `gg/G`, panel, resize, and focus
+rules; `Space n` opens it.
