@@ -30,5 +30,15 @@ max_retries = 3
 context_enabled = true
 context_max_bytes = 4096
 
+[auth]
+# Register your own native/desktop EVE application; never copy another app's ID.
+# client_id = "YOUR_REGISTERED_CLIENT_ID"
+redirect_uri = "http://localhost:8765/callback"
+discovery_url = "https://login.eveonline.com/.well-known/oauth-authorization-server"
+credential_storage = "secure-file"
+timeout_seconds = 180
+# Private character facts are never attached to Codex by default.
+private_context_enabled = false
+
 [keybindings]
 # "normal.z" = "dashboard"

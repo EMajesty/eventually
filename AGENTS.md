@@ -12,6 +12,8 @@ inspection, automated game input, credential capture, or secret logging.
 - eventually-cli: binary composition and headless commands.
 - eventually-esi: typed public ESI/SDE HTTP client and bounded scheduling.
 - eventually-storage: SQLite migrations, cache, and persistent settings.
+- eventually-auth: native SSO, verified tokens, refresh, callback handling,
+  and credential abstractions. It must not depend on the TUI.
 - Keep the flow unidirectional: input → action → state/effect → event.
 - Rendering performs no I/O. Every async operation reports completion or error.
 - Use bounded channels/buffers and make dependencies injectable.
@@ -30,6 +32,12 @@ inspection, automated game input, credential capture, or secret logging.
   schema-shaped fixtures, and temporary/in-memory SQLite for tests.
 - Preserve valid stale cache payloads on refresh failure. Never interpret a
   missing public metric as zero or zero reported kills as proof of safety.
+- Never place access/refresh tokens in core state, SQLite HTTP cache, logs,
+  errors, prompts, or diagnostics. Private cache keys must include character
+  identity and authorization context. Authenticated HTTP must reject redirects
+  and unrelated origins.
+- Every primary section uses the shared thin bordered panel style. Focus uses
+  a bright border and must survive refresh and layout-class changes.
 
 ## Required checks
 

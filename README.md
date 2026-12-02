@@ -1,8 +1,8 @@
 # EVENTUALLY
 
 EVENTUALLY is a keyboard-driven, advisory EVE Online operations and
-intelligence terminal. M002 adds cached public ESI data and official SDE HTTP
-records to the modal TUI foundation and Codex advisor. It never automates
+intelligence terminal. M003 adds native EVE SSO, character telemetry, and a
+focus-aware bordered visual system to the cached public ESI foundation. It never automates
 gameplay or inspects the game client.
 
 ## Quick start
@@ -39,7 +39,15 @@ background. Public requests use a persistent XDG SQLite cache and never block
 input or rendering. Useful commands include `:system Jita`, `:intel`,
 `:region The Forge`, `:market Tritanium`, `:route Tungna`, `:refresh status`,
 and `:cache status`. The system is a manually selected planning context, not
-character location. Character authentication remains M003.
+character location. An authenticated location is shown separately.
+
+To enable character data, register your own desktop/native EVE application
+with the exact callback `http://localhost:8765/callback`, then set
+`auth.client_id` in the configuration. Run `:login`, use `Space c` for
+characters, and `:logout confirm` to remove the active credential. See
+[authentication](docs/AUTH.md) for scopes and security details. No client
+secret is used, real authorization is never required by tests, and private AI
+context remains disabled by default.
 
 Headless public checks:
 
@@ -64,5 +72,6 @@ all state and active AI requests while waiting for a resize.
 See [architecture](docs/ARCHITECTURE.md), [keybindings](docs/KEYBINDINGS.md),
 [Codex protocol](docs/CODEX_PROTOCOL.md), and [roadmap](docs/ROADMAP.md).
 Public API and freshness behavior is documented in [ESI](docs/ESI.md).
+SSO registration and credential handling are documented in [AUTH](docs/AUTH.md).
 
 Licensed under MIT.

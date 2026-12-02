@@ -28,6 +28,13 @@ pub enum Command {
     CacheStatus,
     CacheClear { confirmed: bool },
     EsiStatus,
+    Login,
+    Logout { confirmed: bool },
+    Characters,
+    Character(Option<String>),
+    AuthStatus,
+    AuthScopes,
+    AuthRenew,
     Quit,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +144,22 @@ impl CommandRegistry {
                 }
             },
             "esi" if args.get(1).map(String::as_str) == Some("status") => Command::EsiStatus,
+            "login" => Command::Login,
+            "logout" => Command::Logout {
+                confirmed: args.get(1).is_some_and(|x| x == "confirm"),
+            },
+            "characters" => Command::Characters,
+            "character" => Command::Character(args.get(1).map(|_| rest())),
+            "auth" => match args.get(1).map(String::as_str) {
+                Some("status") => Command::AuthStatus,
+                Some("scopes") => Command::AuthScopes,
+                Some("renew") => Command::AuthRenew,
+                _ => {
+                    return Err(CommandError::Invalid(
+                        "auth expects status, scopes, or renew".into(),
+                    ));
+                }
+            },
             "q" | "quit" => Command::Quit,
             _ => return Err(CommandError::Unknown(name.clone())),
         };
@@ -151,7 +174,7 @@ impl CommandRegistry {
     }
     #[must_use]
     pub fn complete(&self, input: &str) -> Vec<String> {
-        const NAMES: [&str; 30] = [
+        const NAMES: [&str; 38] = [
             "help",
             "dashboard",
             "market",
@@ -182,6 +205,14 @@ impl CommandRegistry {
             "cache status",
             "cache clear",
             "esi status",
+            "login",
+            "logout",
+            "characters",
+            "character",
+            "character info",
+            "auth status",
+            "auth scopes",
+            "auth renew",
         ];
         let s = input.trim_start_matches(':');
         NAMES

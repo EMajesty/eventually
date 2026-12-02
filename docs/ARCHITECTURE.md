@@ -12,6 +12,13 @@ the tolerant external protocol boundary and interchangeable asynchronous
 backends. eventually-tui coordinates effects and renders state without I/O.
 eventually-cli composes the binary and implements headless commands.
 
+eventually-auth owns discovery, PKCE/state generation, the one-shot loopback
+callback, token exchange, cryptographic JWT verification, refresh
+single-flight, and credential-store interfaces. Secrets never enter core
+state. The explicit secure-file implementation is separate from the ordinary
+SQLite cache. Private ESI responses are partitioned by character and granted
+authorization context; redirects are disabled on authenticated transports.
+
 eventually-esi owns typed external HTTP models and the public protocol
 boundary. Its reusable client applies compatibility headers, timeouts,
 bounded concurrency, per-key coalescing, cache-aware conditional requests,
@@ -68,7 +75,9 @@ inherits the caller's runtime PATH. Missing executables are explicit failures,
 never a reason to synthesize a mock answer. The advisor displays the selected
 backend.
 
-M002 provides public status, planning-system selection, activity metrics,
-basic market browsing, routes, freshness state, and bounded AI context. SSO,
-private character data, full SDE ingestion, analytics engines, and game
+M003 adds asynchronous SSO and character effects. Shared titled panel blocks
+integrate borders, padding, freshness/activity titles, and focus styling in all
+layout classes. Resizing changes arrangement only; semantic panel focus and
+authorization tasks remain intact. Private AI context is opt-in and excludes
+credentials by construction. Full SDE ingestion, analytics engines, and game
 automation remain intentionally absent.

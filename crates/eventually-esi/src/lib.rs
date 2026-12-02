@@ -93,6 +93,7 @@ impl EsiClient {
             .connect_timeout(config.connect_timeout)
             .timeout(config.request_timeout)
             .user_agent(&config.user_agent)
+            .redirect(reqwest::redirect::Policy::none())
             .build()?;
         let max = config.max_concurrency;
         Ok(Self {
@@ -400,6 +401,269 @@ impl EsiClient {
     ) -> Result<Cached<models::ItemType>, EsiError> {
         self.sde(&format!("/types/{id}.json"), force).await
     }
+
+    /// Fetches private character data into a character-partitioned cache. The
+    /// bearer credential is only attached to the configured ESI origin and is
+    /// never part of the cache key or diagnostics.
+    pub async fn authenticated_get<T: DeserializeOwned>(
+        &self,
+        character_id: i64,
+        authorization_context: &str,
+        access_token: &str,
+        path: &str,
+        force: bool,
+    ) -> Result<Cached<T>, EsiError> {
+        let base = reqwest::Url::parse(&self.config.base_url)
+            .map_err(|e| EsiError::Config(e.to_string()))?;
+        let url = base
+            .join(path.trim_start_matches('/'))
+            .map_err(|e| EsiError::Config(e.to_string()))?;
+        if url.origin() != base.origin() {
+            return Err(EsiError::Config(
+                "refusing to send bearer token outside configured ESI origin".into(),
+            ));
+        }
+        let key = private_request_key(character_id, authorization_context, path);
+        let lock = {
+            let mut keys = self.keys.lock().await;
+            Arc::clone(
+                keys.entry(key.clone())
+                    .or_insert_with(|| Arc::new(Mutex::new(()))),
+            )
+        };
+        let _guard = lock.lock().await;
+        let now = unix_now();
+        let cached = self
+            .storage
+            .get(&key)
+            .await?
+            .filter(|x| x.compatibility_date == self.config.compatibility_date);
+        if !force {
+            if let Some(entry) = &cached {
+                if entry.state_at(now) == CacheState::Fresh {
+                    return decode(entry, DataSource::Cache);
+                }
+            }
+        }
+        let _permit = self
+            .permits
+            .acquire()
+            .await
+            .map_err(|_| EsiError::Cancelled)?;
+        let response = self
+            .http
+            .get(url)
+            .bearer_auth(access_token)
+            .header("X-Compatibility-Date", &self.config.compatibility_date)
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let message = truncate(&response.text().await.unwrap_or_default(), 256);
+            if let Some(entry) = cached {
+                self.storage.mark_failed(&key, &message).await?;
+                return decode(&entry, DataSource::StaleCache);
+            }
+            return Err(EsiError::Http {
+                status: status.as_u16(),
+                message,
+            });
+        }
+        let expires_at = expiry_from_headers(response.headers(), now, self.config.default_ttl);
+        let etag = response
+            .headers()
+            .get(header::ETAG)
+            .and_then(|x| x.to_str().ok())
+            .map(str::to_owned);
+        let entry = CacheEntry {
+            request_key: key,
+            payload: response.bytes().await?.to_vec(),
+            fetched_at: now,
+            expires_at,
+            validated_at: now,
+            etag,
+            compatibility_date: self.config.compatibility_date.clone(),
+            last_error: None,
+        };
+        let value = decode(&entry, DataSource::Network)?;
+        self.storage.put(&entry).await?;
+        Ok(value)
+    }
+
+    pub async fn character_location(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        force: bool,
+    ) -> Result<Cached<models::CharacterLocation>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/location"),
+            force,
+        )
+        .await
+    }
+    pub async fn character_ship(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        force: bool,
+    ) -> Result<Cached<models::CharacterShip>, EsiError> {
+        self.authenticated_get(id, context, token, &format!("/characters/{id}/ship"), force)
+            .await
+    }
+    pub async fn character_online(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        force: bool,
+    ) -> Result<Cached<models::CharacterOnline>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/online"),
+            force,
+        )
+        .await
+    }
+    pub async fn character_wallet(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        force: bool,
+    ) -> Result<Cached<f64>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/wallet"),
+            force,
+        )
+        .await
+    }
+    pub async fn character_skills(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        force: bool,
+    ) -> Result<Cached<models::CharacterSkills>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/skills"),
+            force,
+        )
+        .await
+    }
+    pub async fn character_skillqueue(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        force: bool,
+    ) -> Result<Cached<Vec<models::SkillQueueEntry>>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/skillqueue"),
+            force,
+        )
+        .await
+    }
+    pub async fn character_mining(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        force: bool,
+    ) -> Result<Cached<Vec<models::MiningEntry>>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/mining"),
+            force,
+        )
+        .await
+    }
+    pub async fn character_assets(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        page: u32,
+        force: bool,
+    ) -> Result<Cached<Vec<models::Asset>>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/assets?page={page}"),
+            force,
+        )
+        .await
+    }
+    pub async fn character_orders(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        force: bool,
+    ) -> Result<Cached<Vec<models::CharacterOrder>>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/orders"),
+            force,
+        )
+        .await
+    }
+    pub async fn wallet_journal(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        page: u32,
+        force: bool,
+    ) -> Result<Cached<Vec<models::WalletJournalEntry>>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/wallet/journal?page={page}"),
+            force,
+        )
+        .await
+    }
+    pub async fn wallet_transactions(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        from_id: Option<i64>,
+        force: bool,
+    ) -> Result<Cached<Vec<models::WalletTransaction>>, EsiError> {
+        let suffix = from_id.map_or_else(String::new, |x| format!("?from_id={x}"));
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/wallet/transactions{suffix}"),
+            force,
+        )
+        .await
+    }
 }
 
 fn decode<T: DeserializeOwned>(
@@ -425,6 +689,14 @@ fn request_key(method: &Method, path: &str, body: Option<&[u8]>, sde: bool) -> S
         h.update(b);
     }
     format!("{:x}", h.finalize())
+}
+fn private_request_key(character_id: i64, context: &str, path: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(b"private");
+    h.update(character_id.to_le_bytes());
+    h.update(context.as_bytes());
+    h.update(path.as_bytes());
+    format!("private:{character_id}:{:x}", h.finalize())
 }
 fn expiry_from_headers(headers: &header::HeaderMap, now: i64, fallback: Duration) -> i64 {
     headers

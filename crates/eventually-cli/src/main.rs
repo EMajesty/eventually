@@ -3,6 +3,7 @@ use clap::{Parser, Subcommand};
 use eventually_ai::{
     AiBackend, AiEvent, AiRequest, CodexBackend, CodexOptions, MockBackend, PromptPolicy,
 };
+use eventually_auth::{AuthClient, AuthConfig, CredentialStore, FileCredentialStore};
 use eventually_core::{AiBackendKind, AppState, Config, InputEngine};
 use eventually_esi::{
     EsiClient, EsiConfig,
@@ -67,6 +68,33 @@ async fn main() -> Result<()> {
     let mut input = InputEngine::new(config.leader_char());
     apply_bindings(&mut input, &config)?;
     let mut app = App::new(state.clone(), input, backend).with_theme(&config.theme);
+    if !cli.demo
+        && let Some(client_id) = config.auth.client_id.clone()
+    {
+        if config.auth.credential_storage == eventually_core::CredentialStorageKind::Keyring {
+            anyhow::bail!(
+                "system keyring storage is configured but unavailable in this build; select secure-file explicitly"
+            )
+        }
+        let store: Arc<dyn CredentialStore> =
+            Arc::new(FileCredentialStore::new(Config::credentials_dir()?).await?);
+        let credentials = store.list().await?;
+        let active_id = store.active().await?;
+        let auth = AuthClient::new(AuthConfig {
+            client_id,
+            redirect_uri: url::Url::parse(&config.auth.redirect_uri)?,
+            discovery_url: url::Url::parse(&config.auth.discovery_url)?,
+            scopes: auth_scopes(),
+            timeout: std::time::Duration::from_secs(config.auth.timeout_seconds),
+        })?;
+        app = app.with_auth(
+            auth,
+            store,
+            credentials,
+            active_id,
+            config.auth.private_context_enabled,
+        );
+    }
     if !cli.demo {
         let client = make_esi(&config).await?;
         if let Some((id, name)) = client
@@ -86,6 +114,23 @@ async fn main() -> Result<()> {
         app.initial_refresh();
     }
     eventually_tui::run(app).await.context("terminal UI")
+}
+
+fn auth_scopes() -> Vec<String> {
+    [
+        "esi-location.read_location.v1",
+        "esi-location.read_ship_type.v1",
+        "esi-location.read_online.v1",
+        "esi-skills.read_skills.v1",
+        "esi-skills.read_skillqueue.v1",
+        "esi-wallet.read_character_wallet.v1",
+        "esi-assets.read_assets.v1",
+        "esi-industry.read_character_mining.v1",
+        "esi-markets.read_character_orders.v1",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 async fn make_esi(config: &Config) -> Result<EsiClient> {
@@ -200,6 +245,7 @@ fn apply_bindings(input: &mut InputEngine, config: &Config) -> Result<()> {
             "wallet" => Action::Navigate(Page::Wallet),
             "missions" => Action::Navigate(Page::Missions),
             "advisor" | "ask" => Action::Navigate(Page::Advisor),
+            "characters" | "character" => Action::Navigate(Page::Characters),
             "help" => Action::Help,
             "quit" => Action::Quit,
             other => anyhow::bail!("unknown keybinding action '{other}'"),

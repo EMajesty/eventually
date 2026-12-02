@@ -21,8 +21,8 @@
 | Esc | Cancel sequence/input and return to Normal |
 
 Leader destinations are d Dashboard, m Market, n Mining, i Intelligence,
-r Navigation, f Fittings, s Skills, w Wallet, q Missions, a AI advisor, and
-? Help.
+r Navigation, f Fittings, s Skills, w Wallet, q Missions, a AI advisor,
+c Characters, and ? Help.
 
 Command and search modes provide insertion, Backspace/Delete, arrows,
 Home/End, Up/Down history, Enter to submit, and Esc to cancel. Insert and
@@ -36,3 +36,7 @@ Public data: `:status`, `:system <name>`, `:system info`, `:intel [system]`,
 `:route <origin> <destination>`, `:refresh [status|intel|market]`,
 `:cache status`, `:cache clear`, and `:esi status`. Destructive clearing
 requires `:cache clear confirm`.
+
+Authentication: `:login`, `:characters`, `:character <name>`,
+`:character info`, `:auth status`, `:auth scopes`, `:auth renew`, and
+`:logout confirm`. Escape cancels an active authorization without exiting.

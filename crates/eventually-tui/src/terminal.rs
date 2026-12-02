@@ -28,10 +28,13 @@ pub async fn run(mut app: App) -> io::Result<()> {
     let mut reader = EventStream::new();
     terminal.draw(|frame| render(frame, &app))?;
     while !app.quit {
-        if matches!(app.state.ai, AiActivity::Running) || app.state.public.active_requests > 0 {
+        if matches!(app.state.ai, AiActivity::Running)
+            || app.state.public.active_requests > 0
+            || app.auth_running()
+        {
             tokio::select! {
                 event = reader.next() => if let Some(Ok(event)) = event { handle_event(&mut app, event); },
-                () = tokio::time::sleep(Duration::from_millis(50)) => { app.drain_ai(); app.drain_esi(); },
+                () = tokio::time::sleep(Duration::from_millis(50)) => { app.drain_ai(); app.drain_esi(); app.drain_auth(); },
             }
         } else if let Some(Ok(event)) = reader.next().await {
             handle_event(&mut app, event);
@@ -40,6 +43,7 @@ pub async fn run(mut app: App) -> io::Result<()> {
         }
         app.drain_ai();
         app.drain_esi();
+        app.drain_auth();
         terminal.draw(|frame| render(frame, &app))?;
     }
     Ok(())

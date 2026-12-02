@@ -1,4 +1,5 @@
 use eventually_ai::{AiBackend, AiEvent, AiRequest, PromptPolicy, TokenUsage};
+use eventually_auth::{AuthClient, CharacterCredential, CredentialStore};
 use eventually_core::{
     Action, AiActivity, AppState, Command, CommandRegistry, Freshness, InputEngine, InputEvent,
     Key, Mode, Page, ThemeConfig,
@@ -13,6 +14,7 @@ use tokio::{
     sync::{mpsc, watch},
     task::JoinHandle,
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatMessage {
@@ -69,7 +71,21 @@ enum EsiEvent {
     },
     CacheCount(i64),
     CacheCleared(u64),
+    CharacterTelemetry {
+        ship: Option<eventually_esi::models::CharacterShip>,
+        location: Option<eventually_esi::models::CharacterLocation>,
+        online: Option<eventually_esi::models::CharacterOnline>,
+        wallet: Option<f64>,
+        skills: Option<eventually_esi::models::CharacterSkills>,
+        queue: Vec<eventually_esi::models::SkillQueueEntry>,
+        mining: Vec<eventually_esi::models::MiningEntry>,
+    },
     Error(String),
+}
+enum AuthEvent {
+    Authorized(CharacterCredential),
+    Removed(i64),
+    Failed(String),
 }
 
 pub struct App {
@@ -86,6 +102,12 @@ pub struct App {
     pub palette: Palette,
     pub backend_name: &'static str,
     pub advisor_follow_tail: bool,
+    auth: Option<AuthClient>,
+    credentials: Option<Arc<dyn CredentialStore>>,
+    auth_tx: mpsc::Sender<AuthEvent>,
+    auth_rx: mpsc::Receiver<AuthEvent>,
+    auth_cancel: Option<CancellationToken>,
+    auth_task: Option<JoinHandle<()>>,
     esi: Option<EsiClient>,
     esi_tx: mpsc::Sender<EsiEvent>,
     esi_rx: mpsc::Receiver<EsiEvent>,
@@ -105,6 +127,7 @@ impl App {
     pub fn new(state: AppState, input: InputEngine, backend: Arc<dyn AiBackend>) -> Self {
         let (events_tx, events_rx) = mpsc::channel(128);
         let (esi_tx, esi_rx) = mpsc::channel(64);
+        let (auth_tx, auth_rx) = mpsc::channel(8);
         let backend_name = backend.name();
         Self {
             state,
@@ -125,6 +148,12 @@ impl App {
             },
             backend_name,
             advisor_follow_tail: true,
+            auth: None,
+            credentials: None,
+            auth_tx,
+            auth_rx,
+            auth_cancel: None,
+            auth_task: None,
             esi: None,
             esi_tx,
             esi_rx,
@@ -138,6 +167,37 @@ impl App {
             task: None,
             quit: false,
         }
+    }
+
+    #[must_use]
+    pub fn with_auth(
+        mut self,
+        client: AuthClient,
+        store: Arc<dyn CredentialStore>,
+        credentials: Vec<CharacterCredential>,
+        active_id: Option<i64>,
+        private_context_enabled: bool,
+    ) -> Self {
+        self.state.character.characters = credentials
+            .into_iter()
+            .map(|value| eventually_core::CharacterSummary {
+                id: value.character_id,
+                name: value.character_name,
+                scopes: value.scopes,
+                active: false,
+            })
+            .collect();
+        self.state.character.active_id = active_id
+            .filter(|id| self.state.character.characters.iter().any(|x| x.id == *id))
+            .or_else(|| self.state.character.characters.first().map(|x| x.id));
+        for value in &mut self.state.character.characters {
+            value.active = Some(value.id) == self.state.character.active_id;
+        }
+        self.state.character.auth_status = "ready".into();
+        self.state.character.private_context_enabled = private_context_enabled;
+        self.auth = Some(client);
+        self.credentials = Some(store);
+        self
     }
 
     #[must_use]
@@ -159,6 +219,7 @@ impl App {
         }
         self.refresh_status(false);
         self.refresh_cache_count();
+        self.refresh_character(false);
     }
 
     #[must_use]
@@ -189,7 +250,14 @@ impl App {
             }
             Action::Navigate(page) => self.state.navigate(page),
             Action::Quit => self.quit = true,
-            Action::Cancel => self.cancel_ai(),
+            Action::Cancel => {
+                if let Some(cancel) = &self.auth_cancel {
+                    cancel.cancel();
+                    self.state.character.auth_status = "cancelled".into();
+                } else {
+                    self.cancel_ai();
+                }
+            }
             Action::Help => self.state.navigate(Page::Help),
             Action::Yank => {
                 self.state.status =
@@ -281,6 +349,31 @@ impl App {
                         format!("theme '{name}' selected; restart to apply configured palette")
                 }
                 Command::Status | Command::EsiStatus => self.refresh_status(true),
+                Command::Login => self.start_login(),
+                Command::Logout { confirmed: false } => {
+                    self.state.status =
+                        "logout removes the active character credential; run :logout confirm".into()
+                }
+                Command::Logout { confirmed: true } => self.logout(),
+                Command::Characters => self.state.navigate(Page::Characters),
+                Command::Character(name) => self.select_character(name),
+                Command::AuthStatus => {
+                    self.state.status = format!(
+                        "auth {} · {} character(s)",
+                        self.state.character.auth_status,
+                        self.state.character.characters.len()
+                    )
+                }
+                Command::AuthScopes => {
+                    self.state.status = self.active_character().map_or_else(
+                        || "no active character".into(),
+                        |x| format!("granted scopes: {}", x.scopes.join(", ")),
+                    )
+                }
+                Command::AuthRenew => {
+                    self.state.status = "reauthorization starts a new consent flow".into();
+                    self.start_login();
+                }
                 Command::System(name) => match name.as_deref() {
                     Some("info") | None => self.refresh_selected_system(true),
                     Some(name) => self.select_system(name.to_owned()),
@@ -322,6 +415,164 @@ impl App {
             },
             Err(error) => self.state.error = Some(error.to_string()),
         }
+    }
+
+    fn start_login(&mut self) {
+        self.state.navigate(Page::Characters);
+        let (Some(client), Some(store)) = (self.auth.clone(), self.credentials.clone()) else {
+            self.state.error = Some("authentication is not configured; set auth.client_id".into());
+            return;
+        };
+        if self.auth_task.as_ref().is_some_and(|x| !x.is_finished()) {
+            self.state.status = "authorization already running; Esc cancels".into();
+            return;
+        }
+        let cancel = CancellationToken::new();
+        self.auth_cancel = Some(cancel.clone());
+        let tx = self.auth_tx.clone();
+        self.state.character.auth_status = "waiting for browser authorization".into();
+        self.auth_task = Some(tokio::spawn(async move {
+            let event = match client.authorize(store.as_ref(), cancel).await {
+                Ok(value) => AuthEvent::Authorized(value),
+                Err(error) => AuthEvent::Failed(error.to_string()),
+            };
+            let _ = tx.send(event).await;
+        }));
+    }
+    fn logout(&mut self) {
+        let (Some(id), Some(store)) = (self.state.character.active_id, self.credentials.clone())
+        else {
+            self.state.status = "no active character".into();
+            return;
+        };
+        let tx = self.auth_tx.clone();
+        tokio::spawn(async move {
+            let event = match store.remove(id).await {
+                Ok(()) => AuthEvent::Removed(id),
+                Err(e) => AuthEvent::Failed(e.to_string()),
+            };
+            let _ = tx.send(event).await;
+        });
+    }
+    fn select_character(&mut self, name: Option<String>) {
+        if name.as_deref() == Some("info") || name.is_none() {
+            self.state.navigate(Page::Characters);
+            return;
+        }
+        let name = name.expect("checked");
+        let id = self
+            .state
+            .character
+            .characters
+            .iter()
+            .find(|x| x.name.eq_ignore_ascii_case(&name))
+            .map(|x| x.id);
+        if let Some(id) = id {
+            self.state.character.active_id = Some(id);
+            for value in &mut self.state.character.characters {
+                value.active = value.id == id;
+            }
+            self.state.status = format!("active character: {name}");
+            if let Some(store) = self.credentials.clone() {
+                tokio::spawn(async move {
+                    let _ = store.set_active(Some(id)).await;
+                });
+            }
+            self.refresh_character(false);
+        } else {
+            self.state.error = Some(format!("authorized character '{name}' not found"));
+        }
+    }
+    fn active_character(&self) -> Option<&eventually_core::CharacterSummary> {
+        let id = self.state.character.active_id?;
+        self.state.character.characters.iter().find(|x| x.id == id)
+    }
+    fn refresh_character(&mut self, force: bool) {
+        let (Some(id), Some(client), Some(auth), Some(store)) = (
+            self.state.character.active_id,
+            self.esi.clone(),
+            self.auth.clone(),
+            self.credentials.clone(),
+        ) else {
+            return;
+        };
+        self.state.character.auth_status = "synchronizing".into();
+        self.spawn_esi(async move {
+            let credential = match auth.refresh(store.as_ref(), id).await {
+                Ok(x) => x,
+                Err(e) => return EsiEvent::Error(format!("character authorization: {e}")),
+            };
+            let context = credential.scopes.join(" ");
+            let token = credential.access_token;
+            let (location, ship, online, wallet, skills, queue, mining) = tokio::join!(
+                client.character_location(id, &context, &token, force),
+                client.character_ship(id, &context, &token, force),
+                client.character_online(id, &context, &token, force),
+                client.character_wallet(id, &context, &token, force),
+                client.character_skills(id, &context, &token, force),
+                client.character_skillqueue(id, &context, &token, force),
+                client.character_mining(id, &context, &token, force),
+            );
+            EsiEvent::CharacterTelemetry {
+                ship: ship.ok().map(|x| x.data),
+                location: location.ok().map(|x| x.data),
+                online: online.ok().map(|x| x.data),
+                wallet: wallet.ok().map(|x| x.data),
+                skills: skills.ok().map(|x| x.data),
+                queue: queue.map_or_else(|_| vec![], |x| x.data),
+                mining: mining.map_or_else(|_| vec![], |x| x.data),
+            }
+        });
+    }
+    pub fn drain_auth(&mut self) {
+        while let Ok(event) = self.auth_rx.try_recv() {
+            match event {
+                AuthEvent::Authorized(value) => {
+                    self.state.character.active_id = Some(value.character_id);
+                    self.state
+                        .character
+                        .characters
+                        .retain(|x| x.id != value.character_id);
+                    self.state
+                        .character
+                        .characters
+                        .push(eventually_core::CharacterSummary {
+                            id: value.character_id,
+                            name: value.character_name.clone(),
+                            scopes: value.scopes,
+                            active: true,
+                        });
+                    for x in &mut self.state.character.characters {
+                        x.active = x.id == value.character_id;
+                    }
+                    self.state.character.auth_status = "authorized".into();
+                    self.state.status = format!("authorized {}", value.character_name);
+                    self.refresh_character(false);
+                }
+                AuthEvent::Removed(id) => {
+                    self.state.character.characters.retain(|x| x.id != id);
+                    self.state.character.active_id = None;
+                    if let Some(store) = self.credentials.clone() {
+                        tokio::spawn(async move {
+                            let _ = store.set_active(None).await;
+                        });
+                    }
+                    self.state.character.auth_status = "credential removed".into();
+                }
+                AuthEvent::Failed(error) => {
+                    self.state.character.auth_status = "failed".into();
+                    self.state.error = Some(error);
+                }
+            }
+        }
+        if self.auth_task.as_ref().is_some_and(JoinHandle::is_finished) {
+            self.auth_task = None;
+            self.auth_cancel = None;
+        }
+    }
+    #[must_use]
+    pub fn auth_running(&self) -> bool {
+        self.auth_task.as_ref().is_some_and(|x| !x.is_finished())
     }
 
     fn spawn_esi(&mut self, future: impl std::future::Future<Output = EsiEvent> + Send + 'static) {
@@ -577,6 +828,9 @@ impl App {
             Page::Intelligence => self.refresh_intel(force),
             Page::Market => self.refresh_market(force),
             Page::Navigation => self.state.status = "repeat :route to recalculate".into(),
+            Page::Wallet | Page::Skills | Page::Mining | Page::Characters => {
+                self.refresh_character(force)
+            }
             _ => self.state.status = "refresh unavailable on this page".into(),
         }
     }
@@ -777,6 +1031,32 @@ impl App {
                     self.state.public.cache_entries = 0;
                     self.state.status = format!("cleared {n} cached responses");
                 }
+                EsiEvent::CharacterTelemetry {
+                    ship,
+                    location,
+                    online,
+                    wallet,
+                    skills,
+                    queue,
+                    mining,
+                } => {
+                    self.state.character.ship_name = ship.as_ref().map(|x| x.ship_name.clone());
+                    self.state.character.ship_type_id = ship.map(|x| x.ship_type_id);
+                    self.state.character.solar_system_id = location.map(|x| x.solar_system_id);
+                    self.state.character.online = online.map(|x| x.online);
+                    self.state.character.wallet_balance = wallet;
+                    self.state.character.total_sp = skills.map(|x| x.total_sp);
+                    self.state.character.skill_queue = queue
+                        .into_iter()
+                        .map(|x| (x.skill_id, x.finished_level, x.finish_date))
+                        .collect();
+                    self.state.character.mining = mining
+                        .into_iter()
+                        .map(|x| (x.date, x.type_id, x.quantity, x.solar_system_id))
+                        .collect();
+                    self.state.character.last_sync = Some(eventually_storage::unix_now());
+                    self.state.character.auth_status = "synchronized".into();
+                }
                 EsiEvent::Error(error) => {
                     self.state.public.connectivity = "offline or unavailable".into();
                     self.state.public.freshness = Freshness::Offline;
@@ -798,6 +1078,12 @@ impl Drop for App {
             let _ = cancel.send(true);
         }
         if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        if let Some(cancel) = self.auth_cancel.take() {
+            cancel.cancel();
+        }
+        if let Some(task) = self.auth_task.take() {
             task.abort();
         }
         for task in self.esi_tasks.drain(..) {

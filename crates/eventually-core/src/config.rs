@@ -41,6 +41,36 @@ pub struct EsiSettings {
     pub context_enabled: bool,
     pub context_max_bytes: usize,
 }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum CredentialStorageKind {
+    Keyring,
+    #[default]
+    SecureFile,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuthSettings {
+    pub client_id: Option<String>,
+    pub redirect_uri: String,
+    pub discovery_url: String,
+    pub credential_storage: CredentialStorageKind,
+    pub timeout_seconds: u64,
+    pub private_context_enabled: bool,
+}
+impl Default for AuthSettings {
+    fn default() -> Self {
+        Self {
+            client_id: None,
+            redirect_uri: "http://localhost:8765/callback".into(),
+            discovery_url: "https://login.eveonline.com/.well-known/oauth-authorization-server"
+                .into(),
+            credential_storage: CredentialStorageKind::SecureFile,
+            timeout_seconds: 180,
+            private_context_enabled: false,
+        }
+    }
+}
 impl Default for EsiSettings {
     fn default() -> Self {
         Self {
@@ -103,6 +133,7 @@ pub struct Config {
     pub keybindings: BTreeMap<String, String>,
     pub ai: AiConfig,
     pub esi: EsiSettings,
+    pub auth: AuthSettings,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -113,6 +144,7 @@ impl Default for Config {
             keybindings: BTreeMap::new(),
             ai: AiConfig::default(),
             esi: EsiSettings::default(),
+            auth: AuthSettings::default(),
         }
     }
 }
@@ -167,6 +199,21 @@ impl Config {
                 "ESI AI context limit must be at least 256 bytes".into(),
             ));
         }
+        let redirect = url::Url::parse(&self.auth.redirect_uri)
+            .map_err(|e| ConfigError::Validation(format!("invalid auth redirect URI: {e}")))?;
+        if redirect.scheme() != "http"
+            || !matches!(redirect.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
+            || redirect.port().is_none()
+        {
+            return Err(ConfigError::Validation(
+                "auth redirect URI must be an HTTP loopback URI with an explicit port".into(),
+            ));
+        }
+        if self.auth.timeout_seconds == 0 {
+            return Err(ConfigError::Validation(
+                "auth timeout must be positive".into(),
+            ));
+        }
         Ok(())
     }
     pub fn leader_char(&self) -> char {
@@ -196,6 +243,9 @@ impl Config {
     }
     pub fn database_path() -> Result<PathBuf, ConfigError> {
         Ok(Self::cache_dir()?.join("esi-cache.sqlite3"))
+    }
+    pub fn credentials_dir() -> Result<PathBuf, ConfigError> {
+        Ok(Self::state_dir()?.join("credentials"))
     }
 }
 

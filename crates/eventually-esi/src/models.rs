@@ -169,3 +169,107 @@ pub struct ItemType {
     #[serde(default, alias = "published")]
     pub published: bool,
 }
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct CharacterLocation {
+    pub solar_system_id: i64,
+    #[serde(default)]
+    pub station_id: Option<i64>,
+    #[serde(default)]
+    pub structure_id: Option<i64>,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct CharacterShip {
+    pub ship_item_id: i64,
+    pub ship_name: String,
+    pub ship_type_id: i64,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct CharacterOnline {
+    pub online: bool,
+    #[serde(default)]
+    pub last_login: Option<String>,
+    #[serde(default)]
+    pub last_logout: Option<String>,
+    #[serde(default)]
+    pub logins: Option<i64>,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct TrainedSkill {
+    pub skill_id: i64,
+    pub active_skill_level: i32,
+    pub trained_skill_level: i32,
+    pub skillpoints_in_skill: i64,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct CharacterSkills {
+    pub skills: Vec<TrainedSkill>,
+    pub total_sp: i64,
+    #[serde(default)]
+    pub unallocated_sp: Option<i64>,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct SkillQueueEntry {
+    pub skill_id: i64,
+    pub finished_level: i32,
+    pub queue_position: i32,
+    #[serde(default)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    pub finish_date: Option<String>,
+    #[serde(default)]
+    pub training_start_sp: Option<i64>,
+    #[serde(default)]
+    pub level_end_sp: Option<i64>,
+    #[serde(default)]
+    pub level_start_sp: Option<i64>,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct MiningEntry {
+    pub date: String,
+    pub quantity: i64,
+    pub solar_system_id: i64,
+    pub type_id: i64,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Asset {
+    pub item_id: i64,
+    pub location_id: i64,
+    pub location_flag: String,
+    pub location_type: String,
+    pub quantity: i64,
+    pub type_id: i64,
+    pub is_singleton: bool,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct CharacterOrder {
+    pub order_id: i64,
+    pub location_id: i64,
+    pub type_id: i64,
+    pub price: f64,
+    pub volume_remain: i64,
+    pub volume_total: i64,
+    pub is_buy_order: bool,
+    pub issued: String,
+    #[serde(default)]
+    pub escrow: Option<f64>,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct WalletJournalEntry {
+    pub id: i64,
+    pub date: String,
+    pub ref_type: String,
+    pub amount: Option<f64>,
+    pub balance: Option<f64>,
+    pub description: String,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct WalletTransaction {
+    pub transaction_id: i64,
+    pub date: String,
+    pub type_id: i64,
+    pub quantity: i64,
+    pub unit_price: f64,
+    pub is_buy: bool,
+    pub location_id: i64,
+}

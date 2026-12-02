@@ -14,11 +14,12 @@ pub enum Page {
     Wallet,
     Missions,
     Advisor,
+    Characters,
     Help,
 }
 
 impl Page {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Dashboard,
         Self::Market,
         Self::Mining,
@@ -29,6 +30,7 @@ impl Page {
         Self::Wallet,
         Self::Missions,
         Self::Advisor,
+        Self::Characters,
     ];
     pub const fn title(self) -> &'static str {
         match self {
@@ -42,6 +44,7 @@ impl Page {
             Self::Wallet => "Wallet",
             Self::Missions => "Missions",
             Self::Advisor => "AI advisor",
+            Self::Characters => "Characters",
             Self::Help => "Help",
         }
     }
@@ -96,6 +99,29 @@ pub struct PublicDataState {
     pub route: Vec<i64>,
     pub route_destination: Option<String>,
 }
+#[derive(Debug, Clone, Default)]
+pub struct CharacterSummary {
+    pub id: i64,
+    pub name: String,
+    pub scopes: Vec<String>,
+    pub active: bool,
+}
+#[derive(Debug, Clone, Default)]
+pub struct CharacterDataState {
+    pub characters: Vec<CharacterSummary>,
+    pub active_id: Option<i64>,
+    pub auth_status: String,
+    pub private_context_enabled: bool,
+    pub ship_name: Option<String>,
+    pub ship_type_id: Option<i64>,
+    pub solar_system_id: Option<i64>,
+    pub wallet_balance: Option<f64>,
+    pub online: Option<bool>,
+    pub total_sp: Option<i64>,
+    pub skill_queue: Vec<(i64, i32, Option<String>)>,
+    pub mining: Vec<(String, i64, i64, i64)>,
+    pub last_sync: Option<i64>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -134,6 +160,7 @@ pub struct AppState {
     pub status: String,
     pub error: Option<String>,
     pub public: PublicDataState,
+    pub character: CharacterDataState,
     back: VecDeque<Page>,
     forward: VecDeque<Page>,
 }
@@ -161,6 +188,10 @@ impl AppState {
                     "not checked".into()
                 },
                 ..PublicDataState::default()
+            },
+            character: CharacterDataState {
+                auth_status: "not configured".into(),
+                ..CharacterDataState::default()
             },
             back: VecDeque::with_capacity(64),
             forward: VecDeque::with_capacity(64),

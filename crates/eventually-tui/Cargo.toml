@@ -8,11 +8,14 @@ rust-version.workspace = true
 [dependencies]
 crossterm.workspace = true
 eventually-ai = { path = "../eventually-ai" }
+eventually-auth = { path = "../eventually-auth" }
 eventually-core = { path = "../eventually-core" }
 eventually-esi = { path = "../eventually-esi" }
+eventually-storage = { path = "../eventually-storage" }
 futures.workspace = true
 ratatui.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 unicode-width.workspace = true
 

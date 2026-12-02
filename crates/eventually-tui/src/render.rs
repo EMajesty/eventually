@@ -58,12 +58,16 @@ fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         Page::Market => market(frame, area, app, class),
         Page::Navigation => navigation(frame, area, app, class),
         Page::Advisor => advisor(frame, area, app),
+        Page::Characters => characters(frame, area, app, class),
+        Page::Wallet => wallet(frame, area, app, class),
+        Page::Skills => skills(frame, area, app, class),
+        Page::Mining => mining(frame, area, app, class),
         Page::Help => frame.render_widget(Paragraph::new(
             "NORMAL  j/k move · gg/G ends · Ctrl+d/u half page\n        h/l or Tab panels · / search · : command\n        Space leader · ? help · Esc normal\n\nCOMMAND :ask <prompt> · :research <prompt> · :ai cancel\n        :dashboard · :market · :mining · :intel · :route\n        :fit · :skills · :wallet · :missions · :q"
         ).wrap(Wrap { trim: false }).scroll((app.state.scroll, 0)), area),
         page => frame.render_widget(Paragraph::new(format!(
-            "{}\n\nNot implemented in M002. No live data is shown.", page.title()
-        )).wrap(Wrap { trim: false }), area),
+            "{}\n\nNot yet implemented. No live data is shown.", page.title()
+        )).block(panel_block(page.title(), true, app)).wrap(Wrap { trim: false }), area),
     }
 }
 
@@ -140,6 +144,7 @@ fn advisor(frame: &mut Frame, area: Rect, app: &App) {
     };
     frame.render_widget(
         Paragraph::new(Text::from(lines))
+            .block(panel_block("conversation", app.state.panel % 2 == 0, app))
             .wrap(Wrap { trim: false })
             .scroll((scroll, 0)),
         regions[0],
@@ -149,7 +154,7 @@ fn advisor(frame: &mut Frame, area: Rect, app: &App) {
             .style(Style::default().fg(parse_color(&app.palette.muted, Color::DarkGray)))
             .block(
                 Block::default()
-                    .borders(Borders::TOP)
+                    .borders(Borders::ALL)
                     .title(format!(" prompt · backend: {} ", app.backend_name)),
             )
             .wrap(Wrap { trim: true }),
@@ -239,11 +244,14 @@ fn dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         "No operational estimates available."
     };
     if class == LayoutClass::Compact {
-        frame.render_widget(
-            Paragraph::new(format!("{telemetry}\n\n{operations}"))
-                .wrap(Wrap { trim: false })
-                .scroll((app.state.scroll, 0)),
+        panels(
+            frame,
             area,
+            class,
+            telemetry,
+            operations,
+            ("telemetry", "operations"),
+            app,
         );
         return;
     }
@@ -258,13 +266,13 @@ fn dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         .split(area);
     frame.render_widget(
         Paragraph::new(telemetry)
-            .block(Block::default().title(" telemetry "))
+            .block(panel_block("telemetry", app.state.panel % 2 == 0, app))
             .wrap(Wrap { trim: false }),
         columns[0],
     );
     frame.render_widget(
         Paragraph::new(operations)
-            .block(Block::default().title(" operations "))
+            .block(panel_block("operations", app.state.panel % 2 == 1, app))
             .wrap(Wrap { trim: false }),
         columns[1],
     );
@@ -281,12 +289,26 @@ fn public_dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass
         freshness_label(p.freshness)
     );
     let operations = format!(
-        "ESI requests  {}\nCache entries {}\nLast sync     {}\nPlanning      {}\nCharacter     authentication not configured (M003)",
+        "ESI requests  {}\nCache entries {}\nLast sync     {}\nPlanning      {}\nCharacter     {}\nShip          {}\nLocation ID   {}\nWallet        {}",
         p.active_requests,
         p.cache_entries,
         p.last_sync
             .map_or_else(|| "never".into(), |x| format!("unix {x}")),
-        p.selected_system.as_deref().unwrap_or("not selected")
+        p.selected_system.as_deref().unwrap_or("not selected"),
+        active_name(app).unwrap_or("not authorized"),
+        app.state
+            .character
+            .ship_name
+            .as_deref()
+            .unwrap_or("UNAVAILABLE"),
+        app.state
+            .character
+            .solar_system_id
+            .map_or_else(|| "UNAVAILABLE".into(), |x| x.to_string()),
+        app.state
+            .character
+            .wallet_balance
+            .map_or_else(|| "UNAVAILABLE".into(), |x| format!("{x:.2} ISK"))
     );
     panels(
         frame,
@@ -295,7 +317,7 @@ fn public_dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass
         &server,
         &operations,
         (" server ", " data "),
-        app.state.scroll,
+        app,
     );
 }
 
@@ -324,7 +346,7 @@ fn intelligence(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         &identity,
         &activity,
         (" system ", " public activity "),
-        app.state.scroll,
+        app,
     )
 }
 
@@ -356,7 +378,7 @@ fn market(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         &item,
         &orders,
         (" selection ", " orders "),
-        app.state.scroll,
+        app,
     )
 }
 
@@ -388,7 +410,7 @@ fn navigation(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         &summary,
         &route,
         (" route ", " systems "),
-        app.state.scroll,
+        app,
     )
 }
 
@@ -399,14 +421,25 @@ fn panels(
     left: &str,
     right: &str,
     titles: (&str, &str),
-    scroll: u16,
+    app: &App,
 ) {
     if class == LayoutClass::Compact {
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+            .split(area);
         frame.render_widget(
-            Paragraph::new(format!("{left}\n\n{right}"))
+            Paragraph::new(left.to_owned())
+                .block(panel_block(titles.0, app.state.panel % 2 == 0, app))
                 .wrap(Wrap { trim: false })
-                .scroll((scroll, 0)),
-            area,
+                .scroll((app.state.scroll, 0)),
+            rows[0],
+        );
+        frame.render_widget(
+            Paragraph::new(right.to_owned())
+                .block(panel_block(titles.1, app.state.panel % 2 == 1, app))
+                .wrap(Wrap { trim: false }),
+            rows[1],
         );
         return;
     }
@@ -416,15 +449,188 @@ fn panels(
         .split(area);
     frame.render_widget(
         Paragraph::new(left.to_owned())
-            .block(Block::default().title(titles.0))
+            .block(panel_block(titles.0, app.state.panel % 2 == 0, app))
             .wrap(Wrap { trim: false }),
         columns[0],
     );
     frame.render_widget(
         Paragraph::new(right.to_owned())
-            .block(Block::default().title(titles.1))
+            .block(panel_block(titles.1, app.state.panel % 2 == 1, app))
             .wrap(Wrap { trim: false }),
         columns[1],
+    );
+}
+fn panel_block<'a>(title: &'a str, focused: bool, app: &App) -> Block<'a> {
+    let color = if focused {
+        parse_color(&app.palette.primary, Color::Green)
+    } else {
+        parse_color(&app.palette.muted, Color::DarkGray)
+    };
+    Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" {title} "))
+        .border_style(Style::default().fg(color))
+        .padding(ratatui::widgets::Padding::horizontal(1))
+}
+
+fn characters(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let list = if app.state.character.characters.is_empty() {
+        "No authorized characters.\n\nRun :login to open EVE SSO.".into()
+    } else {
+        app.state
+            .character
+            .characters
+            .iter()
+            .map(|x| {
+                format!(
+                    "{} {} · {} scopes",
+                    if x.active { ">" } else { " " },
+                    x.name,
+                    x.scopes.len()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let detail = app
+        .state
+        .character
+        .active_id
+        .and_then(|id| app.state.character.characters.iter().find(|x| x.id == id))
+        .map_or_else(
+            || {
+                format!(
+                    "Authorization: {}\nClient identity: {}",
+                    app.state.character.auth_status,
+                    if app.state.demo {
+                        "demo"
+                    } else {
+                        "configured externally"
+                    }
+                )
+            },
+            |x| {
+                format!(
+                    "{}\nCharacter ID {}\n\nGranted capabilities:\n{}\n\nPrivate AI context: {}",
+                    x.name,
+                    x.id,
+                    x.scopes.join("\n"),
+                    if app.state.character.private_context_enabled {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    }
+                )
+            },
+        );
+    panels(
+        frame,
+        area,
+        class,
+        &list,
+        &detail,
+        ("characters", "authorization"),
+        app,
+    );
+}
+fn active_name(app: &App) -> Option<&str> {
+    let id = app.state.character.active_id?;
+    app.state
+        .character
+        .characters
+        .iter()
+        .find(|x| x.id == id)
+        .map(|x| x.name.as_str())
+}
+fn wallet(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let c = &app.state.character;
+    let summary = format!(
+        "Character  {}\nBalance    {}\nFreshness  {}",
+        active_name(app).unwrap_or("UNAVAILABLE"),
+        c.wallet_balance
+            .map_or_else(|| "UNAVAILABLE".into(), |x| format!("{x:.2} ISK")),
+        if c.last_sync.is_some() {
+            "CACHED ESI"
+        } else {
+            "UNAVAILABLE"
+        }
+    );
+    let history = "Journal and transactions are loaded lazily when detailed browsing is implemented.\n\nUnavailable values are not treated as zero.";
+    panels(
+        frame,
+        area,
+        class,
+        &summary,
+        history,
+        ("wallet", "recent activity"),
+        app,
+    );
+}
+fn skills(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let c = &app.state.character;
+    let summary = format!(
+        "Character  {}\nTotal SP   {}\nQueue      {} entries",
+        active_name(app).unwrap_or("UNAVAILABLE"),
+        c.total_sp
+            .map_or_else(|| "UNAVAILABLE".into(), |x| x.to_string()),
+        c.skill_queue.len()
+    );
+    let queue = if c.skill_queue.is_empty() {
+        "No queue data available.".into()
+    } else {
+        c.skill_queue
+            .iter()
+            .map(|(id, level, finish)| {
+                format!(
+                    "Skill {id} → level {level}\n  finishes {}",
+                    finish.as_deref().unwrap_or("UNAVAILABLE")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    panels(
+        frame,
+        area,
+        class,
+        &summary,
+        &queue,
+        ("training", "skill queue"),
+        app,
+    );
+}
+fn mining(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let c = &app.state.character;
+    let summary = format!(
+        "Character  {}\nLedger rows {}\nFreshness  {}",
+        active_name(app).unwrap_or("UNAVAILABLE"),
+        c.mining.len(),
+        if c.last_sync.is_some() {
+            "CACHED ESI"
+        } else {
+            "UNAVAILABLE"
+        }
+    );
+    let rows = if c.mining.is_empty() {
+        "No mining ledger data available.".into()
+    } else {
+        c.mining
+            .iter()
+            .take(100)
+            .map(|(date, type_id, quantity, system)| {
+                format!("{date} · type {type_id} · {quantity} units · system {system}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    panels(
+        frame,
+        area,
+        class,
+        &summary,
+        &rows,
+        ("mining ledger", "entries"),
+        app,
     );
 }
 fn optional(v: Option<u64>) -> String {
@@ -505,7 +711,7 @@ fn leader(frame: &mut Frame, area: Rect) {
     };
     frame.render_widget(Clear, popup);
     frame.render_widget(Paragraph::new(
-        "d Dashboard   m Market\nn Mining      i Intelligence\nr Navigation  f Fittings\ns Skills      w Wallet\nq Missions    a AI advisor\n? Help"
+        "d Dashboard   m Market\nn Mining      i Intelligence\nr Navigation  f Fittings\ns Skills      w Wallet\nq Missions    a AI advisor\nc Characters  ? Help"
     ).block(Block::default().borders(Borders::ALL).title(" leader ")).wrap(Wrap { trim: false }), popup);
 }
 
