@@ -2,6 +2,7 @@ use eventually_history::{
     ActivityKind, ActivitySession, CareerEvent, EventCategory, Observation, ObservationKind,
     SessionState,
 };
+use eventually_planner::OperationPlan;
 use eventually_progression::{
     Goal, GoalStatus, GoalTarget, MissionObjective, MissionRecord, MissionStatus, Provenance,
     SourceRef,
@@ -23,6 +24,8 @@ pub enum StorageError {
     Migration(#[from] sqlx::migrate::MigrateError),
     #[error("invalid database path")]
     InvalidPath,
+    #[error("invalid persisted JSON: {0}")]
+    Json(#[from] serde_json::Error),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +122,18 @@ pub struct CaptainLogEntry {
     pub body: String,
     pub entity_kind: Option<String>,
     pub entity_id: Option<i64>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedOperationPlan {
+    pub id: i64,
+    pub character_id: i64,
+    pub name: String,
+    pub plan: OperationPlan,
+    pub notes: String,
+    pub created_at: i64,
+    pub recalculated_at: Option<i64>,
+    pub archived: bool,
+    pub activity_session_id: Option<i64>,
 }
 
 impl Storage {
@@ -614,6 +629,84 @@ impl Storage {
         )
         .fetch_all(&self.pool)
         .await?)
+    }
+    pub async fn save_operation_plan(
+        &self,
+        character_id: i64,
+        name: &str,
+        plan: &OperationPlan,
+        notes: &str,
+    ) -> Result<i64, StorageError> {
+        let json = serde_json::to_string(plan)?;
+        sqlx::query("INSERT INTO operation_plans(character_id,name,plan_json,notes,created_at) VALUES(?,?,?,?,?) ON CONFLICT(character_id,name) DO UPDATE SET plan_json=excluded.plan_json,notes=excluded.notes,recalculated_at=excluded.created_at,archived=0")
+            .bind(character_id).bind(name).bind(json).bind(notes).bind(unix_now()).execute(&self.pool).await?;
+        Ok(
+            sqlx::query_scalar("SELECT id FROM operation_plans WHERE character_id=? AND name=?")
+                .bind(character_id)
+                .bind(name)
+                .fetch_one(&self.pool)
+                .await?,
+        )
+    }
+    pub async fn operation_plans(
+        &self,
+        character_id: i64,
+        include_archived: bool,
+    ) -> Result<Vec<SavedOperationPlan>, StorageError> {
+        let rows=sqlx::query("SELECT id,character_id,name,plan_json,notes,created_at,recalculated_at,archived,activity_session_id FROM operation_plans WHERE character_id=? AND (? OR archived=0) ORDER BY created_at DESC,id DESC").bind(character_id).bind(include_archived).fetch_all(&self.pool).await?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(SavedOperationPlan {
+                    id: r.get(0),
+                    character_id: r.get(1),
+                    name: r.get(2),
+                    plan: serde_json::from_str(&r.get::<String, _>(3))?,
+                    notes: r.get(4),
+                    created_at: r.get(5),
+                    recalculated_at: r.get(6),
+                    archived: r.get(7),
+                    activity_session_id: r.get(8),
+                })
+            })
+            .collect()
+    }
+    pub async fn archive_operation_plan(
+        &self,
+        id: i64,
+        character_id: i64,
+    ) -> Result<bool, StorageError> {
+        Ok(
+            sqlx::query("UPDATE operation_plans SET archived=1 WHERE id=? AND character_id=?")
+                .bind(id)
+                .bind(character_id)
+                .execute(&self.pool)
+                .await?
+                .rows_affected()
+                != 0,
+        )
+    }
+    pub async fn associate_operation_plan_session(
+        &self,
+        id: i64,
+        character_id: i64,
+        session_id: Option<i64>,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query("UPDATE operation_plans SET activity_session_id=? WHERE id=? AND character_id=? AND (? IS NULL OR EXISTS(SELECT 1 FROM activity_sessions WHERE id=? AND character_id=?))").bind(session_id).bind(id).bind(character_id).bind(session_id).bind(session_id).bind(character_id).execute(&self.pool).await?.rows_affected()!=0)
+    }
+    pub async fn delete_operation_plan(
+        &self,
+        id: i64,
+        character_id: i64,
+    ) -> Result<bool, StorageError> {
+        Ok(
+            sqlx::query("DELETE FROM operation_plans WHERE id=? AND character_id=?")
+                .bind(id)
+                .bind(character_id)
+                .execute(&self.pool)
+                .await?
+                .rows_affected()
+                != 0,
+        )
     }
     pub async fn open(path: &Path) -> Result<Self, StorageError> {
         if let Some(parent) = path.parent() {
@@ -1262,5 +1355,50 @@ mod tests {
         db.create_goal(&goal).await.unwrap();
         assert_eq!(db.goals(7).await.unwrap().len(), 1);
         assert!(db.goals(8).await.unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn operation_plans_persist_and_are_character_isolated() {
+        use eventually_planner::{ActivityCategory, PreferenceProfile, SecurityCategory, Weights};
+        use std::collections::BTreeSet;
+        let db = Storage::memory().await.unwrap();
+        let request = eventually_planner::PlanningRequest {
+            duration_seconds: 3600,
+            capital_isk: Decimal::from(1000),
+            capital_reserve_isk: Decimal::ZERO,
+            maximum_expenditure_isk: Decimal::from(1000),
+            cargo_m3: Decimal::from(10),
+            mining_hold_m3: Decimal::from(100),
+            character_location: Some(1),
+            planning_origin: None,
+            maximum_jumps: 5,
+            allowed_security: BTreeSet::from([SecurityCategory::High]),
+            avoided_systems: BTreeSet::new(),
+            avoided_regions: BTreeSet::new(),
+            return_system: None,
+            allowed_activities: BTreeSet::from([ActivityCategory::Exploration]),
+            preference_profile: PreferenceProfile::Balanced,
+            weights: Weights::profile(PreferenceProfile::Balanced),
+        };
+        let plan = eventually_planner::plan(
+            request,
+            vec![eventually_planner::candidate(
+                "explore:1",
+                ActivityCategory::Exploration,
+                "Explore nearby",
+                600,
+                None,
+            )],
+            3,
+        )
+        .unwrap();
+        let id = db
+            .save_operation_plan(7, "Evening", &plan, "manual proposal")
+            .await
+            .unwrap();
+        assert_eq!(db.operation_plans(7, false).await.unwrap()[0].plan, plan);
+        assert!(db.operation_plans(8, false).await.unwrap().is_empty());
+        assert!(db.archive_operation_plan(id, 7).await.unwrap());
+        assert!(db.operation_plans(7, false).await.unwrap().is_empty());
+        assert!(db.delete_operation_plan(id, 7).await.unwrap());
     }
 }

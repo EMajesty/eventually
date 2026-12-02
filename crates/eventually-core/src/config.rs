@@ -78,6 +78,38 @@ impl Default for HistorySettings {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct PlanningSettings {
+    pub default_duration_minutes: u16,
+    pub preference_profile: String,
+    pub capital_reserve_isk: f64,
+    pub maximum_jumps: u16,
+    pub allowed_activities: Vec<String>,
+    pub candidate_limit: usize,
+    pub timeout_seconds: u64,
+    pub historical_minimum_samples: usize,
+}
+impl Default for PlanningSettings {
+    fn default() -> Self {
+        Self {
+            default_duration_minutes: 90,
+            preference_profile: "balanced".into(),
+            capital_reserve_isk: 0.0,
+            maximum_jumps: 10,
+            allowed_activities: vec![
+                "mining".into(),
+                "trading".into(),
+                "mission".into(),
+                "exploration".into(),
+                "progression".into(),
+            ],
+            candidate_limit: 50,
+            timeout_seconds: 10,
+            historical_minimum_samples: 3,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct EsiSettings {
     pub base_url: String,
     pub sde_base_url: String,
@@ -318,6 +350,7 @@ pub struct Config {
     pub navigation: NavigationSettings,
     pub mcp: McpSettings,
     pub history: HistorySettings,
+    pub planning: PlanningSettings,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -335,6 +368,7 @@ impl Default for Config {
             navigation: NavigationSettings::default(),
             mcp: McpSettings::default(),
             history: HistorySettings::default(),
+            planning: PlanningSettings::default(),
         }
     }
 }
@@ -391,6 +425,22 @@ impl Config {
             return Err(ConfigError::Validation(
                 "history retention values must be positive".into(),
             ));
+        }
+        if self.planning.default_duration_minutes == 0
+            || self.planning.maximum_jumps == 0
+            || self.planning.candidate_limit == 0
+            || self.planning.timeout_seconds == 0
+            || self.planning.allowed_activities.is_empty()
+        {
+            return Err(ConfigError::Validation("planning duration, jumps, candidate limit, timeout, and activities must be positive/non-empty".into()));
+        }
+        if self.planning.capital_reserve_isk < 0.0
+            || !matches!(
+                self.planning.preference_profile.as_str(),
+                "balanced" | "profit" | "progression" | "conservative" | "casual"
+            )
+        {
+            return Err(ConfigError::Validation("planning reserve must be non-negative and profile must be balanced, profit, progression, conservative, or casual".into()));
         }
         if self.ai.max_line_bytes < 1024 || self.ai.max_output_bytes < self.ai.max_line_bytes {
             return Err(ConfigError::Validation(

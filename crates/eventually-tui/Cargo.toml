@@ -18,6 +18,7 @@ eventually-market = { path = "../eventually-market" }
 eventually-navigation = { path = "../eventually-navigation" }
 eventually-history = { path = "../eventually-history" }
 eventually-progression = { path = "../eventually-progression" }
+eventually-planner = { path = "../eventually-planner" }
 futures.workspace = true
 ratatui.workspace = true
 tokio.workspace = true

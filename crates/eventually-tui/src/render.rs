@@ -72,6 +72,7 @@ fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         Page::Items => item_intelligence(frame, area, app, class),
         Page::StaticData => static_data(frame, area, app),
         Page::History => history(frame, area, app, class),
+        Page::Operations => operations(frame, area, app, class),
         Page::Help => frame.render_widget(Paragraph::new(
             "NORMAL  j/k move · gg/G ends · Ctrl+d/u half page\n        h/l or Tab panels · / search · : command\n        Space leader · ? help · Esc normal\n\nCOMMAND :ask <prompt> · :research <prompt> · :ai cancel\n        :dashboard · :market · :mining · :intel · :route\n        :fit · :skills · :wallet · :missions · :q"
         ).wrap(Wrap { trim: false }).scroll((app.state.scroll, 0)), area),
@@ -79,6 +80,76 @@ fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         page => frame.render_widget(Paragraph::new(format!(
             "{}\n\nNot yet implemented. No live data is shown.", page.title()
         )).block(panel_block(page.title(), true, app)).wrap(Wrap { trim: false }), area),
+    }
+}
+
+fn operations(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let constraints = format!(
+        "PLANNING CONSTRAINTS\n\n{}\n\n:plan --duration 90m --highsec\n:plan --duration 120m --priority profit\n\nHard constraints are never relaxed. Cargo and mining holds are separate explicit inputs.",
+        app.state.status
+    );
+    let candidates = app.operation_plan.as_ref().map_or_else(
+        || "ACTIVITY CANDIDATES\n\nMining: supported Venture/session estimates\nTrading: saved or supplied executable opportunities only\nMissions: local user-maintained records\nExploration: feasible but financially unquantified without attributable history\nProgression: goals and passive training shown separately\n\nUnknown income is not zero.".into(),
+        |plan| format!("ACTIVITY CANDIDATES\n\n{}",plan.ranked.iter().map(|x|format!("{} · {:?} · score {} · net {}",x.candidate.title,x.feasibility.status,x.score,x.candidate.net_revenue_isk.map_or("unknown".into(),|v|format!("{v} ISK")))).collect::<Vec<_>>().join("\n"))
+    );
+    let sequence = app.operation_plan.as_ref().map_or_else(
+        || "RECOMMENDED SEQUENCE\n\nPreparation → travel → active play → unload/sell → return\n\nThe bounded heuristic does not recycle uncertain proceeds and does not claim global optimality. Saved plans are proposals, not observed activity.".into(),
+        |plan|format!("RECOMMENDED SEQUENCE\n\n{}\n\n{}",plan.sequence.iter().enumerate().map(|(i,x)|format!("{}. {} · {}m",i+1,x.title,x.total_seconds/60)).collect::<Vec<_>>().join("\n"),plan.heuristic)
+    );
+    if class == LayoutClass::Compact {
+        let rows = Layout::vertical([
+            Constraint::Percentage(34),
+            Constraint::Percentage(36),
+            Constraint::Percentage(30),
+        ])
+        .split(area);
+        frame.render_widget(
+            Paragraph::new(constraints)
+                .block(panel_block("Constraints", app.state.panel == 0, app))
+                .wrap(Wrap { trim: false }),
+            rows[0],
+        );
+        frame.render_widget(
+            Paragraph::new(candidates)
+                .block(panel_block("Candidates", app.state.panel == 1, app))
+                .wrap(Wrap { trim: false }),
+            rows[1],
+        );
+        frame.render_widget(
+            Paragraph::new(sequence)
+                .block(panel_block("Plan", app.state.panel == 2, app))
+                .wrap(Wrap { trim: false }),
+            rows[2],
+        );
+    } else {
+        let cols = Layout::horizontal([
+            Constraint::Percentage(30),
+            Constraint::Percentage(40),
+            Constraint::Percentage(30),
+        ])
+        .split(area);
+        frame.render_widget(
+            Paragraph::new(constraints)
+                .block(panel_block("Constraints", app.state.panel == 0, app))
+                .wrap(Wrap { trim: false }),
+            cols[0],
+        );
+        frame.render_widget(
+            Paragraph::new(candidates)
+                .block(panel_block(
+                    "Candidate comparison",
+                    app.state.panel == 1,
+                    app,
+                ))
+                .wrap(Wrap { trim: false }),
+            cols[1],
+        );
+        frame.render_widget(
+            Paragraph::new(sequence)
+                .block(panel_block("Operation sequence", app.state.panel == 2, app))
+                .wrap(Wrap { trim: false }),
+            cols[2],
+        );
     }
 }
 
@@ -478,7 +549,7 @@ fn public_dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass
         freshness_label(p.freshness)
     );
     let operations = format!(
-        "ESI requests  {}\nCache entries {}\nLast sync     {}\nPlanning      {}\nCharacter     {}\nShip          {}\nActual loc ID {}\nWallet        {}\nActive route  {} jumps\nMining        {}\nWatch/scan    {} candidates",
+        "ESI requests  {}\nCache entries {}\nLast sync     {}\nPlanning      {}\nCharacter     {}\nShip          {}\nActual loc ID {}\nWallet        {}\nActive route  {} jumps\nMining        {}\nWatch/scan    {} candidates\nOperations    {}",
         p.active_requests,
         p.cache_entries,
         p.last_sync
@@ -502,7 +573,11 @@ fn public_dashboard(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass
         app.mining_plan
             .as_ref()
             .map_or("no active plan", |_| "plan available"),
-        app.trading_opportunities.len()
+        app.trading_opportunities.len(),
+        app.operation_plan
+            .as_ref()
+            .and_then(|x| x.sequence.first())
+            .map_or("none · Space o", |x| x.title.as_str())
     );
     panels(
         frame,
@@ -1015,7 +1090,7 @@ fn leader(frame: &mut Frame, area: Rect) {
     };
     frame.render_widget(Clear, popup);
     frame.render_widget(Paragraph::new(
-        "d Dashboard   m Market\nn Mining      i Intelligence\nr Navigation  f Fittings\ns Skills      w Wallet\nq Missions    a AI advisor\nc Characters  e Items\nu Static data ? Help"
+        "d Dashboard   m Market\nn Mining      i Intelligence\nr Navigation  f Fittings\ns Skills      w Wallet\nq Missions    a AI advisor\no Operations  g Captain log\nc Characters  e Items\nu Static data ? Help"
     ).block(Block::default().borders(Borders::ALL).title(" leader ")).wrap(Wrap { trim: false }), popup);
 }
 
@@ -1281,6 +1356,28 @@ mod tests {
             .map(ratatui::buffer::Cell::symbol)
             .collect::<String>();
         assert!(content.contains("backend: mock"));
+    }
+    #[test]
+    fn operations_workspace_is_adaptive_and_honest() {
+        for width in [40, 80, 120] {
+            let backend = TestBackend::new(width, 60);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let app = App::new(
+                AppState::new(Page::Operations, true),
+                InputEngine::default(),
+                Arc::new(MockBackend),
+            );
+            terminal.draw(|frame| render(frame, &app)).unwrap();
+            let content = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>();
+            assert!(content.contains("Constraints"));
+            assert!(content.contains("Unknown income is not zero"));
+        }
     }
 
     #[test]

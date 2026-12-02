@@ -81,6 +81,11 @@ enum Command {
         #[arg(trailing_var_arg = true)]
         args: Vec<String>,
     },
+    /// Generate a deterministic bounded cross-activity plan.
+    Plan {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 #[derive(Debug, Subcommand)]
 enum McpCommand {
@@ -122,6 +127,7 @@ async fn main() -> Result<()> {
             Command::Mine { args } => headless_mine(&config, args).await,
             Command::Trade { args } => headless_trade(&config, args).await,
             Command::History { args } => headless_history(&config, args).await,
+            Command::Plan { args } => headless_plan(&config, args).await,
             command => headless_esi(&config, cli.demo, command).await,
         };
     }
@@ -196,6 +202,7 @@ async fn main() -> Result<()> {
         app = app.with_mining_availability(config.mining.available_ore_names.clone());
         app = app.with_trading_config(config.trading.clone());
         app = app.with_navigation_config(config.navigation.clone());
+        app = app.with_planning_config(config.planning.clone());
         app.initial_refresh();
     }
     eventually_tui::run(app).await.context("terminal UI")
@@ -576,6 +583,7 @@ async fn headless_esi(config: &Config, demo: bool, command: Command) -> Result<(
         | Command::Skill { .. }
         | Command::Agent { .. }
         | Command::History { .. } => unreachable!(),
+        Command::Plan { .. } => unreachable!(),
         Command::Mine { .. } => unreachable!(),
         Command::Trade { .. } => unreachable!(),
         Command::Doctor { .. } | Command::Mcp { .. } => unreachable!(),
@@ -650,6 +658,129 @@ async fn headless_history(_config: &Config, args: Vec<String>) -> Result<()> {
     }
     Ok(())
 }
+async fn headless_plan(config: &Config, args: Vec<String>) -> Result<()> {
+    use eventually_planner::{
+        ActivityCategory as A, PreferenceProfile as P, SecurityCategory as S,
+    };
+    use std::collections::BTreeSet;
+    let value = |flag: &str| {
+        args.windows(2)
+            .find(|x| x[0] == flag)
+            .map(|x| x[1].as_str())
+    };
+    let duration = value("--duration")
+        .map(parse_duration)
+        .transpose()?
+        .unwrap_or(u64::from(config.planning.default_duration_minutes) * 60);
+    let profile = match value("--priority")
+        .unwrap_or(&config.planning.preference_profile)
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "profit" => P::Profit,
+        "progression" => P::Progression,
+        "conservative" => P::Conservative,
+        "casual" => P::Casual,
+        "balanced" => P::Balanced,
+        x => anyhow::bail!("unknown planning priority '{x}'"),
+    };
+    let budget = value("--budget")
+        .map(parse_human_isk)
+        .transpose()?
+        .unwrap_or(config.trading.budget_isk);
+    let request = eventually_planner::PlanningRequest {
+        duration_seconds: duration,
+        capital_isk: eventually_mining::decimal(budget),
+        capital_reserve_isk: eventually_mining::decimal(config.planning.capital_reserve_isk),
+        maximum_expenditure_isk: eventually_mining::decimal(budget),
+        cargo_m3: eventually_mining::decimal(config.trading.cargo_m3),
+        mining_hold_m3: eventually_mining::decimal(config.mining.hold_m3),
+        character_location: None,
+        planning_origin: None,
+        maximum_jumps: config.planning.maximum_jumps,
+        allowed_security: BTreeSet::from([S::High]),
+        avoided_systems: BTreeSet::new(),
+        avoided_regions: BTreeSet::new(),
+        return_system: None,
+        allowed_activities: BTreeSet::from([
+            A::Mining,
+            A::Trading,
+            A::Mission,
+            A::Exploration,
+            A::Progression,
+        ]),
+        preference_profile: profile,
+        weights: eventually_planner::Weights::profile(profile),
+    };
+    let mut mining = eventually_planner::candidate(
+        "mining:configured",
+        A::Mining,
+        "Configured mining session",
+        duration,
+        None,
+    );
+    mining.required.mining_hold_m3 = eventually_mining::decimal(config.mining.hold_m3);
+    mining.required.resource_availability_confirmed = None;
+    mining.quality.completeness_percent = 60;
+    mining
+        .unsupported
+        .push("income needs a selected ore, executable quote, and supported yield profile".into());
+    let mut explore = eventually_planner::candidate(
+        "exploration:nearby",
+        A::Exploration,
+        "Nearby-system exploration",
+        duration,
+        None,
+    );
+    explore.required.resource_availability_confirmed = None;
+    explore.quality.completeness_percent = 50;
+    explore
+        .unsupported
+        .push("no live signatures, site contents, or expected loot income".into());
+    let mut progression = eventually_planner::candidate(
+        "progression:review",
+        A::Progression,
+        "Review active goals and prerequisites",
+        900,
+        None,
+    );
+    progression.progression = Some(rust_decimal::Decimal::ONE);
+    progression
+        .assumptions
+        .push("passive training consumes no active session time".into());
+    let result = eventually_planner::plan(
+        request,
+        vec![mining, explore, progression],
+        config.planning.candidate_limit.min(10),
+    )?;
+    println!("{}", serde_json::to_string_pretty(&result)?);
+    Ok(())
+}
+fn parse_duration(value: &str) -> Result<u64> {
+    let (n, m) = value.split_at(value.len().saturating_sub(1));
+    let n: u64 = n
+        .parse()
+        .context("duration must be like 30m, 2h, or 900s")?;
+    match m {
+        "s" => Ok(n),
+        "m" => Ok(n * 60),
+        "h" => Ok(n * 3600),
+        _ => anyhow::bail!("duration must be like 30m, 2h, or 900s"),
+    }
+}
+fn parse_human_isk(value: &str) -> Result<f64> {
+    let lower = value.to_ascii_lowercase();
+    let (n, m) = if lower.ends_with('m') {
+        (&lower[..lower.len() - 1], 1_000_000.0)
+    } else if lower.ends_with('k') {
+        (&lower[..lower.len() - 1], 1_000.0)
+    } else {
+        (lower.as_str(), 1.0)
+    };
+    Ok(n.parse::<f64>()
+        .context("budget must be a number, optionally suffixed k or m")?
+        * m)
+}
 
 fn apply_bindings(input: &mut InputEngine, config: &Config) -> Result<()> {
     use crossterm::event::{KeyCode, KeyModifiers};
@@ -676,6 +807,7 @@ fn apply_bindings(input: &mut InputEngine, config: &Config) -> Result<()> {
             "advisor" | "ask" => Action::Navigate(Page::Advisor),
             "characters" | "character" => Action::Navigate(Page::Characters),
             "history" | "log" => Action::Navigate(Page::History),
+            "operations" | "plan" => Action::Navigate(Page::Operations),
             "help" => Action::Help,
             "quit" => Action::Quit,
             other => anyhow::bail!("unknown keybinding action '{other}'"),

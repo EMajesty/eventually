@@ -18,12 +18,13 @@ pub enum Page {
     Items,
     StaticData,
     History,
+    Operations,
     Help,
     Doctor,
 }
 
 impl Page {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Dashboard,
         Self::Market,
         Self::Mining,
@@ -38,6 +39,7 @@ impl Page {
         Self::Items,
         Self::StaticData,
         Self::History,
+        Self::Operations,
     ];
     pub const fn title(self) -> &'static str {
         match self {
@@ -55,6 +57,7 @@ impl Page {
             Self::Items => "Item intelligence",
             Self::StaticData => "Static data",
             Self::History => "Captain's log",
+            Self::Operations => "Operations",
             Self::Help => "Help",
             Self::Doctor => "Readiness doctor",
         }

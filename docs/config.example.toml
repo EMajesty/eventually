@@ -120,3 +120,12 @@ waypoint_enabled = false
 
 [keybindings]
 # "normal.z" = "dashboard"
+[planning]
+default_duration_minutes = 90
+preference_profile = "balanced"
+capital_reserve_isk = 0.0
+maximum_jumps = 10
+allowed_activities = ["mining", "trading", "mission", "exploration", "progression"]
+candidate_limit = 50
+timeout_seconds = 10
+historical_minimum_samples = 3

@@ -265,12 +265,14 @@ mod tests {
     }
     #[tokio::test]
     async fn timeout() {
-        let (_d, p) = fake("while :; do :; done");
+        // Emit one partial byte first so the fixture proves the interpreter is
+        // running and keeps stdout open before the deadline is evaluated.
+        let (_d, p) = fake("printf x; while :; do :; done");
         let (tx, _events) = mpsc::channel(8);
         let (_c, rx) = watch::channel(false);
         let o = CodexOptions {
             executable: p,
-            timeout: Duration::from_millis(20),
+            timeout: Duration::from_millis(100),
             ..CodexOptions::default()
         };
         assert!(matches!(

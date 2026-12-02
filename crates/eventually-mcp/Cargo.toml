@@ -10,6 +10,7 @@ eventually-storage = { path = "../eventually-storage" }
 eventually-universe = { path = "../eventually-universe" }
 eventually-history = { path = "../eventually-history" }
 eventually-navigation = { path = "../eventually-navigation" }
+eventually-planner = { path = "../eventually-planner" }
 eventually-mining = { path = "../eventually-mining" }
 rust_decimal.workspace = true
 serde.workspace = true

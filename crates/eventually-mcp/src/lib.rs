@@ -168,6 +168,10 @@ impl ToolServer {
                 "system_intelligence",
                 "mining_plan",
                 "mining_upgrades",
+                "activity_candidates",
+                "operation_plan",
+                "operation_compare",
+                "operation_explain",
             ])
         }
         if self
@@ -200,7 +204,12 @@ impl ToolServer {
             .capabilities
             .contains(&Capability::PrivateHistory)
         {
-            x.extend(["history_summary", "activity_sessions", "career_events"])
+            x.extend([
+                "history_summary",
+                "activity_sessions",
+                "career_events",
+                "operation_history",
+            ])
         }
         x
     }
@@ -274,7 +283,7 @@ impl ToolServer {
         }
         if matches!(
             name,
-            "history_summary" | "activity_sessions" | "career_events"
+            "history_summary" | "activity_sessions" | "career_events" | "operation_history"
         ) {
             self.require(Capability::PrivateHistory)?;
             return self.private_history(name, args).await;
@@ -289,6 +298,13 @@ impl ToolServer {
         if matches!(name, "mining_plan" | "mining_upgrades") {
             self.require(Capability::LocalAnalytics)?;
             return self.mining(name, args);
+        }
+        if matches!(
+            name,
+            "activity_candidates" | "operation_plan" | "operation_compare" | "operation_explain"
+        ) {
+            self.require(Capability::LocalAnalytics)?;
+            return self.operations(name, args);
         }
         self.require(Capability::PublicUniverse)?;
         let db = self.universe.as_ref().ok_or_else(|| {
@@ -485,6 +501,15 @@ impl ToolServer {
             "mining_history" => {
                 json!({"observations":storage.observations(Some(character),Some(ObservationKind::MiningLedger),since,200).await.map_err(storage_error)?,"ledger":storage.mining_ledger(character).await.map_err(storage_error)?})
             }
+            "operation_history" => json!(
+                storage
+                    .operation_plans(character, false)
+                    .await
+                    .map_err(storage_error)?
+                    .into_iter()
+                    .take(50)
+                    .collect::<Vec<_>>()
+            ),
             "character_summary" => {
                 json!({"character_id":character,"wallet":storage.observations(Some(character),Some(ObservationKind::WalletBalance),since,1).await.map_err(storage_error)?,"location":storage.observations(Some(character),Some(ObservationKind::Location),since,1).await.map_err(storage_error)?,"ship":storage.observations(Some(character),Some(ObservationKind::Ship),since,1).await.map_err(storage_error)?})
             }
@@ -675,6 +700,50 @@ impl ToolServer {
         e.warnings.push("prices and fitting/yield inputs are caller-supplied; no live resource availability is inferred".into());
         Ok(e)
     }
+    fn operations(&self, name: &str, args: Value) -> Result<Envelope, McpError> {
+        let request: eventually_planner::PlanningRequest = serde_json::from_value(
+            args.get("request")
+                .cloned()
+                .ok_or_else(|| McpError::Invalid("request is required".into()))?,
+        )
+        .map_err(|e| McpError::Invalid(format!("invalid request: {e}")))?;
+        let candidates: Vec<eventually_planner::ActivityCandidate> = serde_json::from_value(
+            args.get("candidates")
+                .cloned()
+                .ok_or_else(|| McpError::Invalid("candidates are required".into()))?,
+        )
+        .map_err(|e| McpError::Invalid(format!("invalid candidates: {e}")))?;
+        if candidates.len() > self.config.limits.max_search_results {
+            return Err(McpError::Invalid(format!(
+                "candidate count exceeds {}",
+                self.config.limits.max_search_results
+            )));
+        }
+        let data = if name == "activity_candidates" {
+            json!(
+                eventually_planner::score(candidates, &request)
+                    .map_err(|e| McpError::Invalid(e.to_string()))?
+            )
+        } else {
+            json!(
+                eventually_planner::plan(
+                    request,
+                    candidates,
+                    self.config.limits.max_search_results
+                )
+                .map_err(|e| McpError::Invalid(e.to_string()))?
+            )
+        };
+        let mut e = env(
+            data,
+            "deterministic cross-activity planner over supplied engine results",
+        );
+        e.assumptions.push("candidate inputs must originate from supported deterministic services or explicit user overrides".into());
+        e.warnings.push("preference scores are not success probabilities; plans are proposals, not observed activity".into());
+        e.unsupported
+            .push("live resource discovery and guaranteed speculative order fills".into());
+        Ok(e)
+    }
 }
 
 fn env(data: Value, source: &'static str) -> Envelope {
@@ -718,6 +787,9 @@ fn tool_schema(name: &str) -> Value {
         }
         "route_calculate" => {
             json!({"origin_id":{"type":"integer"},"destination_id":{"type":"integer"},"maximum_jumps":{"type":"integer","minimum":1},"highsec_only":{"type":"boolean"}})
+        }
+        "activity_candidates" | "operation_plan" | "operation_compare" | "operation_explain" => {
+            json!({"request":{"type":"object"},"candidates":{"type":"array","items":{"type":"object"}}})
         }
         "nearby_systems" => {
             json!({"origin_id":{"type":"integer"},"jumps":{"type":"integer","minimum":1,"maximum":20}})
@@ -896,10 +968,53 @@ mod tests {
         let names = ToolServer::new(None, None, config).tool_names();
         assert!(names.contains(&"route_calculate"));
         assert!(names.contains(&"history_summary"));
+        assert!(names.contains(&"operation_plan"));
         assert!(
             !names.iter().any(|name| name.contains("start")
                 || name.contains("stop")
                 || name.contains("write"))
         );
+    }
+    #[tokio::test]
+    async fn operation_plan_is_real_bounded_and_read_only() {
+        use eventually_planner::{ActivityCategory, PreferenceProfile, SecurityCategory, Weights};
+        let request = eventually_planner::PlanningRequest {
+            duration_seconds: 3600,
+            capital_isk: Decimal::from(1000),
+            capital_reserve_isk: Decimal::ZERO,
+            maximum_expenditure_isk: Decimal::from(1000),
+            cargo_m3: Decimal::from(10),
+            mining_hold_m3: Decimal::from(100),
+            character_location: None,
+            planning_origin: None,
+            maximum_jumps: 5,
+            allowed_security: BTreeSet::from([SecurityCategory::High]),
+            avoided_systems: BTreeSet::new(),
+            avoided_regions: BTreeSet::new(),
+            return_system: None,
+            allowed_activities: BTreeSet::from([ActivityCategory::Exploration]),
+            preference_profile: PreferenceProfile::Balanced,
+            weights: Weights::profile(PreferenceProfile::Balanced),
+        };
+        let candidate = eventually_planner::candidate(
+            "explore:1",
+            ActivityCategory::Exploration,
+            "Explore nearby",
+            600,
+            None,
+        );
+        let server = ToolServer::new(None, None, ServerConfig::default());
+        let result = server
+            .call(
+                "operation_plan",
+                json!({"request":request,"candidates":[candidate]}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            result.source,
+            "deterministic cross-activity planner over supplied engine results"
+        );
+        assert!(result.data["expected_net_isk"].is_null());
     }
 }

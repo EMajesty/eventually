@@ -24,6 +24,13 @@ private subsets are `mission_summary`, `mission_objectives`, and
 `activity_sessions`, and `career_events`. Tools lacking an actual shared
 service are not advertised.
 
+M011 adds `activity_candidates`, `operation_plan`, `operation_compare`, and
+`operation_explain` through the deterministic planner, plus private,
+character-bound `operation_history`. Candidate and request objects are bounded
+by existing call/result/search budgets. These tools compare supplied cached or
+local engine results; they do not discover live resources, refresh regions, or
+mutate saved plans. Unknown revenue remains JSON `null`.
+
 Results contain `data`, `source`, `observation_timestamp`, `freshness`,
 `completeness`, `assumptions`, `warnings`, `unsupported`, and stable IDs inside
 typed data. Missing data is an error or null, never a fabricated zero.

@@ -179,6 +179,7 @@ pub struct App {
     pub goals: Vec<Goal>,
     pub mission_editor: Option<String>,
     pub progression_detail: String,
+    pub operation_plan: Option<eventually_planner::OperationPlan>,
     progression_tx: mpsc::Sender<ProgressionEvent>,
     progression_rx: mpsc::Receiver<ProgressionEvent>,
     progression_running: bool,
@@ -207,6 +208,7 @@ pub struct App {
     trading_cancel: Option<CancellationToken>,
     trading_config: eventually_core::TradingSettings,
     navigation_config: eventually_core::NavigationSettings,
+    planning_config: eventually_core::PlanningSettings,
     context_enabled: bool,
     context_max_bytes: usize,
     static_context_enabled: bool,
@@ -271,6 +273,7 @@ impl App {
             goals: Vec::new(),
             mission_editor: None,
             progression_detail: "Mission progress is local and user-maintained; ESI does not expose the ordinary mission journal.".into(),
+            operation_plan: None,
             progression_tx,
             progression_rx,
             progression_running: false,
@@ -299,6 +302,7 @@ impl App {
             trading_cancel: None,
             trading_config: eventually_core::TradingSettings::default(),
             navigation_config: eventually_core::NavigationSettings::default(),
+            planning_config: eventually_core::PlanningSettings::default(),
             context_enabled: true,
             context_max_bytes: 4096,
             static_context_enabled: true,
@@ -363,6 +367,11 @@ impl App {
     #[must_use]
     pub fn with_navigation_config(mut self, config: eventually_core::NavigationSettings) -> Self {
         self.navigation_config = config;
+        self
+    }
+    #[must_use]
+    pub fn with_planning_config(mut self, config: eventually_core::PlanningSettings) -> Self {
+        self.planning_config = config;
         self
     }
 
@@ -667,6 +676,7 @@ impl App {
                 Command::History(args)=>{self.state.navigate(Page::History);self.state.status=format!("Historical view: {} · observed samples only",args.join(" "));},
                 Command::Session(args)=>self.history_session(args),
                 Command::Stats(args)=>{self.state.navigate(Page::History);self.state.status=format!("Career statistics: {} · no missing intervals interpolated",args.join(" "));},
+                Command::Plan(args)=>self.operations_plan(args),
                 Command::Refresh(scope) => match scope.as_deref() {
                     None => self.refresh_page(true),
                     Some("status") => self.refresh_status(true),
@@ -784,6 +794,233 @@ impl App {
                 self.state.status =
                     "usage: :log add <note> · :log search <query> · :log export".into()
             }
+        }
+    }
+    fn operations_plan(&mut self, args: Vec<String>) {
+        use eventually_planner::{
+            ActivityCategory as A, PreferenceProfile as P, SecurityCategory as S,
+        };
+        use std::collections::BTreeSet;
+        self.state.navigate(Page::Operations);
+        if args.first().is_some_and(|x| x == "save") {
+            let Some(plan) = self.operation_plan.clone() else {
+                self.state.error = Some("generate a plan before saving it".into());
+                return;
+            };
+            let Some(character) = self.state.character.active_id else {
+                self.state.error = Some("saving a plan requires an active character".into());
+                return;
+            };
+            let Some(storage) = self.mining_storage.clone() else {
+                self.state.error = Some("plan storage unavailable".into());
+                return;
+            };
+            let name = args.get(1..).unwrap_or_default().join(" ");
+            if name.trim().is_empty() {
+                self.state.error = Some("usage: :plan save <name>".into());
+                return;
+            }
+            let saved_name = name.clone();
+            tokio::spawn(async move {
+                let _ = storage
+                    .save_operation_plan(character, &saved_name, &plan, "")
+                    .await;
+            });
+            self.state.status = format!("saved operation proposal '{name}' · not marked executed");
+            return;
+        }
+        if args
+            .first()
+            .is_some_and(|x| matches!(x.as_str(), "list" | "load" | "archive"))
+        {
+            self.state.status="saved plans are character-isolated; rich load/archive selection remains available through the storage service but the TUI manager is partial".into();
+            return;
+        }
+        let value = |flag: &str| {
+            args.windows(2)
+                .find(|x| x[0] == flag)
+                .map(|x| x[1].as_str())
+        };
+        let duration = value("--duration")
+            .and_then(parse_duration_seconds)
+            .unwrap_or(u64::from(self.planning_config.default_duration_minutes) * 60);
+        let profile = match value("--priority").unwrap_or(&self.planning_config.preference_profile)
+        {
+            "profit" => P::Profit,
+            "progression" => P::Progression,
+            "conservative" => P::Conservative,
+            "casual" => P::Casual,
+            _ => P::Balanced,
+        };
+        let capital = self
+            .state
+            .context
+            .budget_isk
+            .or(self.state.character.wallet_balance)
+            .unwrap_or(self.trading_config.budget_isk);
+        let mut candidates = Vec::new();
+        if let Some(plan) = &self.mining_plan {
+            let mut c = eventually_planner::candidate(
+                "mining:current",
+                A::Mining,
+                "Current mining plan",
+                duration,
+                Some(plan.net.0),
+            );
+            c.gross_revenue_isk = Some(plan.gross.0);
+            c.required.mining_hold_m3 = self.mining_profile.mining_hold.0;
+            c.required.resource_availability_confirmed =
+                (!self.mining_available.is_empty()).then_some(true);
+            c.quality.completeness_percent = if self.mining_available.is_empty() {
+                70
+            } else {
+                100
+            };
+            c.assumptions.extend(plan.assumptions.clone());
+            candidates.push(c)
+        }
+        for trade in &self.trading_opportunities {
+            let mut c = eventually_planner::candidate(
+                &format!("trade:{}:{}", trade.type_id, trade.route_key),
+                A::Trading,
+                &trade.name,
+                u64::from(trade.jumps) * self.navigation_config.seconds_per_jump,
+                Some(trade.net_profit.0),
+            );
+            c.required.capital_isk = trade.required_capital.0;
+            c.required.cargo_m3 = trade.cargo.0;
+            c.travel.jumps = Some(trade.jumps);
+            c.quality.completeness_percent = if trade.complete { 100 } else { 50 };
+            c.assumptions
+                .push("immediate executable opportunity snapshot; orders may change".into());
+            candidates.push(c)
+        }
+        for mission in self
+            .missions
+            .iter()
+            .filter(|x| x.status == MissionStatus::Active)
+        {
+            candidates.push(eventually_planner::from_provider(
+                eventually_planner::ProviderResult {
+                    stable_id: format!("mission:{}", mission.id),
+                    category: A::Mission,
+                    title: mission.name.clone(),
+                    duration_seconds: None,
+                    gross_revenue_isk: None,
+                    costs_isk: None,
+                    net_revenue_isk: None,
+                    progression: Some(rust_decimal::Decimal::ONE),
+                    risk: None,
+                    convenience: None,
+                    required: eventually_planner::RequiredResources {
+                        capital_isk: rust_decimal::Decimal::ZERO,
+                        cargo_m3: rust_decimal::Decimal::ZERO,
+                        mining_hold_m3: rust_decimal::Decimal::ZERO,
+                        required_skills_met: None,
+                        required_facility_available: None,
+                        resource_availability_confirmed: Some(true),
+                    },
+                    travel: eventually_planner::Travel {
+                        jumps: None,
+                        systems: mission.destination_system_id.into_iter().collect(),
+                        regions: vec![],
+                        security: BTreeSet::new(),
+                        travel_seconds: 0,
+                        return_seconds: 0,
+                    },
+                    quality: eventually_planner::DataQuality {
+                        freshness: "manual".into(),
+                        completeness_percent: 60,
+                        observed_at: Some(mission.created_at),
+                        sample_count: 1,
+                    },
+                    assumptions: vec!["mission state and rewards are user-maintained".into()],
+                    unsupported: vec![
+                        "ESI does not expose ordinary active mission progress".into(),
+                    ],
+                    dependencies: vec![],
+                },
+            ))
+        }
+        if self.goals.iter().any(|x| x.status == GoalStatus::Active) {
+            let mut c = eventually_planner::candidate(
+                "progression:goals",
+                A::Progression,
+                "Review active goal prerequisites",
+                900,
+                None,
+            );
+            c.progression = Some(rust_decimal::Decimal::ONE);
+            candidates.push(c)
+        }
+        let mut exploration = eventually_planner::candidate(
+            "exploration:nearby",
+            A::Exploration,
+            "Explore nearby systems",
+            duration,
+            None,
+        );
+        exploration.required.resource_availability_confirmed = None;
+        exploration.quality.completeness_percent = 50;
+        exploration
+            .unsupported
+            .push("no live signatures, site contents, or expected income".into());
+        candidates.push(exploration);
+        let request = eventually_planner::PlanningRequest {
+            duration_seconds: duration,
+            capital_isk: rust_decimal::Decimal::from_f64_retain(capital).unwrap_or_default(),
+            capital_reserve_isk: rust_decimal::Decimal::from_f64_retain(
+                self.planning_config.capital_reserve_isk,
+            )
+            .unwrap_or_default(),
+            maximum_expenditure_isk: rust_decimal::Decimal::from_f64_retain(capital)
+                .unwrap_or_default(),
+            cargo_m3: rust_decimal::Decimal::from_f64_retain(
+                self.state
+                    .context
+                    .cargo_m3
+                    .unwrap_or(self.trading_config.cargo_m3),
+            )
+            .unwrap_or_default(),
+            mining_hold_m3: self.mining_profile.mining_hold.0,
+            character_location: self.state.character.solar_system_id,
+            planning_origin: self.state.context.planning_origin,
+            maximum_jumps: self.planning_config.maximum_jumps,
+            allowed_security: BTreeSet::from([S::High]),
+            avoided_systems: BTreeSet::new(),
+            avoided_regions: BTreeSet::new(),
+            return_system: None,
+            allowed_activities: BTreeSet::from([
+                A::Mining,
+                A::Trading,
+                A::Mission,
+                A::Exploration,
+                A::Progression,
+            ]),
+            preference_profile: profile,
+            weights: eventually_planner::Weights::profile(profile),
+        };
+        match eventually_planner::plan(request, candidates, self.planning_config.candidate_limit) {
+            Ok(plan) => {
+                let selected = plan
+                    .sequence
+                    .first()
+                    .map_or("no schedulable candidate", |x| x.title.as_str());
+                self.state.status = format!(
+                    "{} candidates · {} rejected/uncertain · next: {selected} · {}s planned",
+                    plan.ranked.len(),
+                    plan.ranked
+                        .iter()
+                        .filter(|x| !matches!(
+                            x.feasibility.status,
+                            eventually_planner::Feasibility::Feasible
+                        ))
+                        .count(),
+                    plan.used_seconds
+                );
+                self.operation_plan = Some(plan)
+            }
+            Err(e) => self.state.error = Some(e.to_string()),
         }
     }
     fn history_session(&mut self, args: Vec<String>) {
@@ -2730,9 +2967,12 @@ impl App {
             Page::Intelligence => self.refresh_intel(force),
             Page::Market => self.refresh_market(force),
             Page::Navigation => self.state.status = "repeat :route to recalculate".into(),
-            Page::Wallet | Page::Skills | Page::Mining | Page::Characters | Page::History => {
-                self.refresh_character(force)
-            }
+            Page::Wallet
+            | Page::Skills
+            | Page::Mining
+            | Page::Characters
+            | Page::History
+            | Page::Operations => self.refresh_character(force),
             _ => self.state.status = "refresh unavailable on this page".into(),
         }
     }
@@ -3398,6 +3638,16 @@ fn default_mining_profile() -> VesselProfile {
         fleet_yield_bonus: Percent::ZERO,
         manual_yield_m3_per_minute: None,
         source: ValueSource::Estimated,
+    }
+}
+fn parse_duration_seconds(value: &str) -> Option<u64> {
+    let (number, suffix) = value.split_at(value.len().checked_sub(1)?);
+    let number = number.parse::<u64>().ok()?;
+    match suffix {
+        "s" => Some(number),
+        "m" => number.checked_mul(60),
+        "h" => number.checked_mul(3600),
+        _ => None,
     }
 }
 fn ore_from_record(record: eventually_universe::OreRecord) -> eventually_mining::Ore {

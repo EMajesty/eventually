@@ -66,6 +66,7 @@ pub enum Command {
     History(Vec<String>),
     Session(Vec<String>),
     Stats(Vec<String>),
+    Plan(Vec<String>),
     Quit,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,6 +284,13 @@ impl CommandRegistry {
             }
             "session" => Command::Session(args.get(1..).unwrap_or_default().to_vec()),
             "stats" => Command::Stats(args.get(1..).unwrap_or_default().to_vec()),
+            "plan" => {
+                if args.len() == 1 {
+                    Command::Navigate(Page::Operations)
+                } else {
+                    Command::Plan(args[1..].to_vec())
+                }
+            }
             "fit" => Command::Navigate(Page::Fittings),
             "skills" => Command::Navigate(Page::Skills),
             "wallet" => Command::Navigate(Page::Wallet),
@@ -459,6 +467,18 @@ impl CommandRegistry {
             "goal inspect",
             "goal complete",
             "goal remove",
+            "plan",
+            "plan --duration",
+            "plan compare",
+            "plan inspect",
+            "plan rejected",
+            "plan assumptions",
+            "plan save",
+            "plan list",
+            "plan load",
+            "plan recalculate",
+            "plan archive",
+            "plan cancel",
             "ask",
             "research",
             "chat",
@@ -919,6 +939,21 @@ mod tests {
         assert_eq!(
             r.parse(":log").unwrap().command,
             Command::Navigate(Page::History)
+        );
+        assert_eq!(
+            r.parse(":plan --duration 90m --priority profit")
+                .unwrap()
+                .command,
+            Command::Plan(vec![
+                "--duration".into(),
+                "90m".into(),
+                "--priority".into(),
+                "profit".into()
+            ])
+        );
+        assert_eq!(
+            r.parse(":plan").unwrap().command,
+            Command::Navigate(Page::Operations)
         );
     }
 }

@@ -1,5 +1,20 @@
 # Architecture
 
+## M011 planner boundary
+
+`eventually-planner` owns typed hard constraints, feasibility reasons,
+missing-value-aware objective normalization, Pareto dominance and bounded
+operation sequencing. It accepts candidate facts produced by mining, market,
+navigation, mission/progression and history services; it contains no HTTP,
+SQLite, Ratatui or engine-specific calculation. Character-partitioned saved
+plans store a serialized proposal and timestamps separately from observations.
+
+Unknown income is `None`, never zero. Scores divide by only the weights for
+known comparable dimensions and expose that comparable weight. The scheduler
+uses a stable greedy order, does not recycle capital or uncertain proceeds,
+and does not claim global optimality. MCP uses this same service and cannot
+save plans or start activities.
+
 ## M010 historical boundary
 
 `eventually-history` owns pure UTC models, conservative change derivation,

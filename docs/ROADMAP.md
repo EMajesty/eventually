@@ -1,6 +1,9 @@
 # Roadmap
 
-M008 adds character-partitioned local mission records, multiline briefings, manual objectives, SDE agent inspection, deterministic readiness/SP planning, and persistent goals. Knowledge authoring/export, standings-aware agent eligibility, richer structured editors, and automatic goal observation remain incremental work; see `IMPLEMENTATION_STATUS.md`.
+M011 is the current milestone: deterministic cross-activity operations
+planning, transparent preference comparison, Pareto alternatives, persistent
+proposals, and read-only MCP explanation. Broader market discovery, richer
+provider adapters, and calibrated exploration returns remain future work.
 
 - M001: application foundation and Codex advisor.
 - M002: public ESI HTTP, persistent caching, scheduling, public data pages,
@@ -22,7 +25,8 @@ M008 adds character-partitioned local mission records, multiline briefings, manu
 - M009: bounded read-only AI tools, optional local stdio MCP, and persistent
   character-partitioned conversation records.
 - M010: historical observations, captain's log, career analytics and expanded
-  read-only analytical MCP coverage (current).
+  read-only analytical MCP coverage.
+- M011: cross-activity optimization and operational planning (current).
 
-M001 through M008 are implemented. Later milestones must preserve the advisory-only
+M001 through M010 are implemented to the coverage recorded in IMPLEMENTATION_STATUS.md. Later milestones must preserve the advisory-only
 boundary and must not automate gameplay or inspect client memory.

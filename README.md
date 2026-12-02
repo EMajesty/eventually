@@ -20,6 +20,11 @@ Start with the [workflow-oriented user guide](docs/USER_GUIDE.md). The
 [implementation status audit](docs/IMPLEMENTATION_STATUS.md) distinguishes
 working, partial, experimental, unverified and planned behavior.
 
+M011 adds deterministic cross-activity planning. Open Operations with
+`Space o`, run `:plan`, or use `eventually plan --duration 90m --priority
+profit`. The planner preserves unknown economics and never executes gameplay;
+see [operations](docs/OPERATIONS.md).
+
 ## Quick start
 
     nix develop

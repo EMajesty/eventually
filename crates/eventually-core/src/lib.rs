@@ -8,7 +8,7 @@ pub mod state;
 pub use command::{Command, CommandError, CommandRegistry, ParsedCommand};
 pub use config::{
     AiBackendKind, AuthSettings, Config, ConfigError, CredentialStorageKind, EsiSettings,
-    NavigationSettings, ThemeConfig, TradingSettings,
+    NavigationSettings, PlanningSettings, ThemeConfig, TradingSettings,
 };
 pub use input::{InputEngine, InputEvent, Key, Mode};
 pub use state::{

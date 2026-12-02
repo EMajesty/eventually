@@ -61,6 +61,10 @@ inspection, automated game input, credential capture, or secret logging.
   no I/O, application state, Ratatui types, or AI behavior.
 - eventually-history: pure UTC observation/event/session models and irregular-
   sample aggregation. It performs no I/O and never interpolates missing time.
+- eventually-planner: pure cross-activity constraints, feasibility, transparent
+  scoring, Pareto comparison, and bounded sequencing. Providers must adapt
+  existing engine results; never duplicate their calculations or coerce unknown
+  financial values to zero.
 - Route security rules are hard constraints. Relative risk is transparent and
   comparative, never a calibrated safety probability.
 - ESI writes require explicit user intent and confirmation. AI must never
