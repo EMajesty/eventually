@@ -16,7 +16,15 @@ pub enum Command {
     AiCancel,
     AiUsage,
     AiNew,
+    AiSessions,
+    AiResume(String),
+    AiRename(String),
+    AiArchive,
+    AiDelete(String),
+    AiTools,
+    AiPermissions,
     AiStatus,
+    McpStatus,
     SetTheme(String),
     Status,
     System(Option<String>),
@@ -247,10 +255,10 @@ impl CommandRegistry {
                 let scope = args.get(1).cloned();
                 if scope
                     .as_deref()
-                    .is_some_and(|x| !matches!(x, "auth" | "esi" | "sde" | "ai"))
+                    .is_some_and(|x| !matches!(x, "auth" | "esi" | "sde" | "ai" | "mcp"))
                 {
                     return Err(CommandError::Invalid(
-                        "doctor expects auth, esi, sde, or ai".into(),
+                        "doctor expects auth, esi, sde, ai, or mcp".into(),
                     ));
                 }
                 Command::Doctor(scope)
@@ -280,13 +288,21 @@ impl CommandRegistry {
                 Some("cancel") => Command::AiCancel,
                 Some("usage") => Command::AiUsage,
                 Some("new") => Command::AiNew,
+                Some("sessions") => Command::AiSessions,
+                Some("resume") if args.len() > 2 => Command::AiResume(args[2..].join(" ")),
+                Some("rename") if args.len() > 2 => Command::AiRename(args[2..].join(" ")),
+                Some("archive") => Command::AiArchive,
+                Some("delete") if args.len() > 2 => Command::AiDelete(args[2..].join(" ")),
+                Some("tools") => Command::AiTools,
+                Some("permissions") => Command::AiPermissions,
                 Some("status") => Command::AiStatus,
                 _ => {
                     return Err(CommandError::Invalid(
-                        "ai expects cancel, usage, new, or status".into(),
+                        "ai expects new, sessions, resume, rename, archive, delete, cancel, usage, tools, permissions, or status".into(),
                     ));
                 }
             },
+            "mcp" if args.get(1).map(String::as_str) == Some("status") => Command::McpStatus,
             "set" if args.get(1).map(String::as_str) == Some("theme") => args
                 .get(2)
                 .map(|x| Command::SetTheme(x.clone()))

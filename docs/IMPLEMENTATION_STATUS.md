@@ -40,7 +40,8 @@ The presence of a command enum, domain type, or panel is not considered completi
 
 | Area | Status | Evidence and limitations |
 |---|---|---|
-| Codex advisor and mock backend | Implemented | Real Codex is default, mock is explicit, JSONL parsing/cancellation/timeout covered. Markdown is intentionally narrow. Session resume is not implemented. |
+| Codex advisor and mock backend | Partial | Real Codex is default, mock is explicit, JSONL parsing/cancellation/timeout covered. Persistent session schema and verified thread-resume invocation exist; full session-management TUI remains incomplete. Markdown is intentionally narrow. |
+| Local MCP tools | Experimental | Stdio initialization/discovery/calls, schemas, budgets, public SDE tools, and character-bound mission/goal tools work. Dynamic market/mining/trading/navigation tools are intentionally not advertised until shared service adapters exist. Real Codex MCP use is opt-in and not CI-verified. |
 | Public ESI cache/scheduler | Partial | Persistent cache, stale fallback, conditional validation, retries, pagination helpers and deduplication exist. Endpoint-group rate budgeting and a general priority queue are not complete. |
 | EVE SSO and private telemetry | Partial | PKCE, verified JWTs, refresh, credential isolation and core character telemetry work. Keyring backend is explicitly unavailable; wallet journal/transaction/assets are modeled but detailed TUI browsing remains partial. Real SSO was previously owner-verified, not repeated in CI. |
 | SDE lifecycle and static queries | Implemented | Explicit download/import, atomic replacement, offline search, graph, skills and industry records. Advanced item attribute curation and market-group browsing are partial. |
@@ -49,7 +50,7 @@ The presence of a command enum, domain type, or panel is not considered completi
 | Trading | Experimental | Quantity-aware execution, fees, liquidity, constrained route-compatible heuristic baskets and persistence exist. The ordinary scan currently finds same-station immediate spreads for a selected item; it is not a full cross-region arbitrage crawler. Broker/standing/facility values require explicit assumptions. |
 | Navigation | Partial | Offline constrained routes, corrected security classes, activity history/risk, nearby discovery, multi-stop algorithms, bookmarks and confirmed waypoint writes exist. The TUI exposes route/nearby/bookmark workflows; avoidance-list and stop-list command UX is not fully exposed. Routes cover static stargates only. |
 | Fittings | Planned | Placeholder; no fitting simulator or fabricated active fit. |
-| Missions | Planned | Placeholder; no mission intelligence or progress claims. |
+| Missions | Partial | M008 local records, briefings, objectives, SDE agents, readiness, and goals are functional and character-partitioned. Curated knowledge authoring, standings-aware eligibility, and richer editing remain incomplete. |
 
 ## Correctness review
 

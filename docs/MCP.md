@@ -1,0 +1,49 @@
+# Local MCP server
+
+EVENTUALLY provides a local, read-only MCP server over stdio:
+
+    eventually mcp serve
+    eventually mcp tools
+
+Stdout is reserved for newline-delimited JSON-RPC messages; diagnostics go to
+stderr. There is no network listener. The server implements initialization,
+tool discovery, structured calls, validation, and bounded concurrency,
+execution time, call count, search count, and serialized result size.
+
+## Registry and results
+
+The implemented public tools are `capabilities`, `data_status`,
+`search_universe`, `inspect_item`, `inspect_ship`, `inspect_skill`,
+`inspect_system`, `inspect_agent`, and `skill_requirements`. The implemented
+private subsets are `mission_summary`, `mission_objectives`, and
+`goal_progress`. Tools lacking an actual shared service are not advertised.
+
+Results contain `data`, `source`, `observation_timestamp`, `freshness`,
+`completeness`, `assumptions`, `warnings`, `unsupported`, and stable IDs inside
+typed data. Missing data is an error or null, never a fabricated zero.
+
+Public universe and analytical capabilities are enabled by default when MCP is
+enabled. Private groups are opt-in and bound to the active character. A server
+without an active character cannot call private tools. The MCP process reads
+cached/local SQLite data and does not create an aggressive ESI scheduler.
+
+## Security boundary
+
+There are no arbitrary SQL, filesystem, environment, shell, credential,
+waypoint, market mutation, mission-completion, or goal-completion tools. Tool
+budgets are server-enforced. Mission briefings and SDE text are untrusted.
+Read-only MCP permissions do not make Codex a VM; its sandbox, network policy,
+and user configuration remain separate trust boundaries.
+
+The `[mcp]` table supports `enabled`, optional `executable`,
+`private_capabilities`, `max_tool_calls`, `max_concurrent_tools`,
+`max_result_bytes`, `max_search_results`, `tool_timeout_seconds`, and
+`conversation_retention_days`. Private names are `private-skills`,
+`private-wallet`, `private-mining`, `private-missions`, and `private-goals`.
+Defaults are 12 calls, two concurrent calls, 32 KiB results, 20 search results,
+and 15 seconds per tool.
+
+Codex receives per-invocation configuration; EVENTUALLY never edits global
+Codex configuration. Known limitation: this first registry exposes only
+services with reliable shared implementations. Dynamic ESI analytical tools
+remain partial, and real Codex MCP smoke tests are opt-in.

@@ -563,6 +563,14 @@ impl App {
                     self.usage = None;
                     self.state.status = "new conversation".into();
                 }
+                Command::AiSessions => self.state.status = "AI session storage is available; the session picker UI is not yet implemented".into(),
+                Command::AiResume(session) => self.state.status = format!("session resume '{session}' requires the session picker; no new thread was started"),
+                Command::AiRename(name) => self.state.status = format!("session rename '{name}' requires an active persistent session"),
+                Command::AiArchive => self.state.status = "session archive requires an active persistent session".into(),
+                Command::AiDelete(session) => self.state.status = format!("session delete '{session}' requires explicit selection and confirmation"),
+                Command::AiTools => self.state.status = "run `eventually mcp tools` to inspect the effective read-only registry".into(),
+                Command::AiPermissions => self.state.status = "public MCP capabilities are default; private capabilities require explicit [mcp] opt-in".into(),
+                Command::McpStatus => self.state.status = "MCP is configured per Codex invocation; use `eventually mcp tools` or `eventually doctor mcp`".into(),
                 Command::AiStatus => {
                     self.state.status = format!(
                         "AI {:?} · backend {} · session {}",
@@ -705,6 +713,9 @@ impl App {
                 "AI       configured backend {} · use :ai status for request state",
                 self.backend_name
             ));
+        }
+        if selected("mcp") {
+            rows.push("MCP      local read-only stdio server; run eventually mcp tools".into());
         }
         if selected("esi") {
             rows.push(format!(
@@ -2785,7 +2796,15 @@ impl App {
         self.cancel = Some(cancel_tx);
         self.task = Some(tokio::spawn(async move {
             backend
-                .run(AiRequest { prompt, policy }, tx, cancel_rx)
+                .run(
+                    AiRequest {
+                        prompt,
+                        policy,
+                        resume_thread: None,
+                    },
+                    tx,
+                    cancel_rx,
+                )
                 .await
         }));
     }

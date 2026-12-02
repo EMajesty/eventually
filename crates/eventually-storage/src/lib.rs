@@ -83,8 +83,149 @@ pub struct ActivityObservation {
     pub npc_kills: Option<i64>,
     pub jumps: Option<i64>,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiSession {
+    pub id: i64,
+    pub name: String,
+    pub codex_thread_id: Option<String>,
+    pub character_id: Option<i64>,
+    pub created_at: i64,
+    pub last_activity_at: i64,
+    pub capabilities_json: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub state: String,
+    pub last_error: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiMessage {
+    pub role: String,
+    pub content: String,
+    pub created_at: i64,
+}
 
 impl Storage {
+    pub async fn create_ai_session(
+        &self,
+        name: &str,
+        character_id: Option<i64>,
+        capabilities_json: &str,
+    ) -> Result<i64, StorageError> {
+        let now = unix_now();
+        Ok(sqlx::query("INSERT INTO ai_sessions(name,character_id,created_at,last_activity_at,capabilities_json) VALUES(?,?,?,?,?)").bind(name).bind(character_id).bind(now).bind(now).bind(capabilities_json).execute(&self.pool).await?.last_insert_rowid())
+    }
+    pub async fn ai_sessions(
+        &self,
+        character_id: Option<i64>,
+        include_archived: bool,
+    ) -> Result<Vec<AiSession>, StorageError> {
+        let rows=sqlx::query("SELECT id,name,codex_thread_id,character_id,created_at,last_activity_at,capabilities_json,input_tokens,output_tokens,state,last_error FROM ai_sessions WHERE (character_id IS NULL OR character_id IS ?) AND (state!='archived' OR ?) ORDER BY last_activity_at DESC").bind(character_id).bind(include_archived).fetch_all(&self.pool).await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| AiSession {
+                id: r.get(0),
+                name: r.get(1),
+                codex_thread_id: r.get(2),
+                character_id: r.get(3),
+                created_at: r.get(4),
+                last_activity_at: r.get(5),
+                capabilities_json: r.get(6),
+                input_tokens: r.get(7),
+                output_tokens: r.get(8),
+                state: r.get(9),
+                last_error: r.get(10),
+            })
+            .collect())
+    }
+    pub async fn append_ai_message(
+        &self,
+        session_id: i64,
+        role: &str,
+        content: &str,
+    ) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("INSERT INTO ai_messages(session_id,role,content,created_at) VALUES(?,?,?,?)")
+            .bind(session_id)
+            .bind(role)
+            .bind(content)
+            .bind(unix_now())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE ai_sessions SET last_activity_at=? WHERE id=?")
+            .bind(unix_now())
+            .bind(session_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn ai_messages(&self, session_id: i64) -> Result<Vec<AiMessage>, StorageError> {
+        Ok(sqlx::query(
+            "SELECT role,content,created_at FROM ai_messages WHERE session_id=? ORDER BY id",
+        )
+        .bind(session_id)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(|r| AiMessage {
+            role: r.get(0),
+            content: r.get(1),
+            created_at: r.get(2),
+        })
+        .collect())
+    }
+    pub async fn update_ai_thread(
+        &self,
+        session_id: i64,
+        thread_id: &str,
+    ) -> Result<(), StorageError> {
+        sqlx::query("UPDATE ai_sessions SET codex_thread_id=?,last_activity_at=? WHERE id=?")
+            .bind(thread_id)
+            .bind(unix_now())
+            .bind(session_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+    pub async fn update_ai_usage(
+        &self,
+        session_id: i64,
+        input: u64,
+        output: u64,
+    ) -> Result<(), StorageError> {
+        sqlx::query("UPDATE ai_sessions SET input_tokens=input_tokens+?,output_tokens=output_tokens+?,last_activity_at=? WHERE id=?").bind(input as i64).bind(output as i64).bind(unix_now()).bind(session_id).execute(&self.pool).await?;
+        Ok(())
+    }
+    pub async fn rename_ai_session(
+        &self,
+        id: i64,
+        name: &str,
+        character_id: Option<i64>,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query("UPDATE ai_sessions SET name=? WHERE id=? AND (character_id IS NULL OR character_id IS ?)").bind(name).bind(id).bind(character_id).execute(&self.pool).await?.rows_affected()!=0)
+    }
+    pub async fn archive_ai_session(
+        &self,
+        id: i64,
+        character_id: Option<i64>,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query("UPDATE ai_sessions SET state='archived' WHERE id=? AND (character_id IS NULL OR character_id IS ?)").bind(id).bind(character_id).execute(&self.pool).await?.rows_affected()!=0)
+    }
+    pub async fn delete_ai_session(
+        &self,
+        id: i64,
+        character_id: Option<i64>,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query(
+            "DELETE FROM ai_sessions WHERE id=? AND (character_id IS NULL OR character_id IS ?)",
+        )
+        .bind(id)
+        .bind(character_id)
+        .execute(&self.pool)
+        .await?
+        .rows_affected()
+            != 0)
+    }
     pub async fn create_mission(&self, mission: &MissionRecord) -> Result<i64, StorageError> {
         let mut tx = self.pool.begin().await?;
         let id = sqlx::query("INSERT INTO missions(character_id,name,category,level,briefing,agent_id,origin_system_id,destination_system_id,rewards,notes,status,provenance,created_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
@@ -577,6 +718,34 @@ mod tests {
             db.setting("system").await.unwrap().as_deref(),
             Some("30000142")
         );
+    }
+    #[tokio::test]
+    async fn ai_sessions_persist_and_are_character_isolated() {
+        let db = Storage::memory().await.unwrap();
+        let id = db
+            .create_ai_session("Mining", Some(7), "[\"private_mining\"]")
+            .await
+            .unwrap();
+        db.append_ai_message(id, "user", "Compare Veldspar")
+            .await
+            .unwrap();
+        db.append_ai_message(id, "assistant", "Use the deterministic ranking")
+            .await
+            .unwrap();
+        db.update_ai_thread(id, "thread-verified").await.unwrap();
+        db.update_ai_usage(id, 10, 4).await.unwrap();
+        let sessions = db.ai_sessions(Some(7), false).await.unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(
+            sessions[0].codex_thread_id.as_deref(),
+            Some("thread-verified")
+        );
+        assert_eq!(sessions[0].input_tokens, 10);
+        assert!(db.ai_sessions(Some(8), false).await.unwrap().is_empty());
+        assert_eq!(db.ai_messages(id).await.unwrap().len(), 2);
+        assert!(!db.rename_ai_session(id, "leak", Some(8)).await.unwrap());
+        assert!(db.archive_ai_session(id, Some(7)).await.unwrap());
+        assert!(db.ai_sessions(Some(7), false).await.unwrap().is_empty());
     }
     #[test]
     fn failed_refresh_preserves_payload() {

@@ -31,7 +31,10 @@ Home/End, Up/Down history, Enter to submit, and Esc to cancel. Insert and
 Visual are represented by the independent modal engine for future workflows.
 
 Commands: :help, :help ask, page commands, :ask, :research, :chat,
-:ai cancel, :ai usage, :ai new, :ai status, :set theme NAME, and :q.
+:ai cancel, :ai usage, :ai new, :ai sessions, :ai resume, :ai rename,
+:ai archive, :ai delete, :ai tools, :ai permissions, :ai status,
+:mcp status, :set theme NAME, and :q. Session-management commands currently
+report their explicit TUI limitation rather than silently starting a new thread.
 
 Public data: `:status`, `:system <name>`, `:system info`, `:intel [system]`,
 `:market [item]`, `:region <name>`, `:route <destination>`,
@@ -44,8 +47,8 @@ offline global finder; type to search and use j/k, Enter, and Esc. `Ctrl+i` is
 encoded as Tab by some terminals and may therefore move to the next panel;
 Ctrl+o plus finder/commands is the documented portable alternative.
 
-Diagnostics: `:doctor`, `:doctor auth`, `:doctor esi`, `:doctor sde`, and
-`:doctor ai`.
+Diagnostics: `:doctor`, `:doctor auth`, `:doctor esi`, `:doctor sde`,
+`:doctor ai`, and `:doctor mcp`.
 
 Navigation: `:route <destination> [--highsec|--risk-aware]`,
 `:route compare <destination>`, `:nearby --jumps N [--highsec]`,

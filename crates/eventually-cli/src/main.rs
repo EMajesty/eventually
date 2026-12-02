@@ -9,10 +9,11 @@ use eventually_esi::{
     EsiClient, EsiConfig,
     models::{RoutePreference, RouteRequest},
 };
+use eventually_mcp::{Capability, Limits, ServerConfig, ToolServer};
 use eventually_storage::Storage;
 use eventually_tui::App;
 use eventually_universe::{EntityKind, SdeManager, UniverseDb};
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 use tokio::sync::{mpsc, watch};
 use tracing_subscriber::EnvFilter;
 
@@ -35,6 +36,11 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Run or inspect the local read-only MCP server.
+    Mcp {
+        #[command(subcommand)]
+        action: McpCommand,
+    },
     /// Check configuration and optional feature readiness without exposing secrets.
     Doctor { scope: Option<String> },
     /// Ask for a concise answer.
@@ -72,6 +78,13 @@ enum Command {
     },
 }
 #[derive(Debug, Subcommand)]
+enum McpCommand {
+    /// Serve MCP over standard input/output. Stdout is protocol-only.
+    Serve,
+    /// List tools enabled by the current capability configuration.
+    Tools,
+}
+#[derive(Debug, Subcommand)]
 enum SdeCommand {
     Status,
     Check,
@@ -92,6 +105,7 @@ async fn main() -> Result<()> {
     let backend = make_backend(&config, cli.demo);
     if let Some(command) = cli.command {
         return match command {
+            Command::Mcp { action } => headless_mcp(&config, action).await,
             Command::Doctor { scope } => doctor(&config, scope.as_deref()).await,
             Command::Ask { prompt } => headless(backend, prompt, PromptPolicy::Ask).await,
             Command::Research { prompt } => headless(backend, prompt, PromptPolicy::Research).await,
@@ -184,6 +198,18 @@ async fn main() -> Result<()> {
 async fn doctor(config: &Config, scope: Option<&str>) -> Result<()> {
     let selected = |name: &str| scope.is_none() || scope == Some(name);
     println!("EVENTUALLY readiness (secrets redacted)");
+    if selected("mcp") {
+        let tools = configured_capabilities(config)?;
+        println!(
+            "[{}] MCP: local stdio server · {} capability group(s) · no write tools",
+            if config.mcp.enabled {
+                "configured"
+            } else {
+                "optional"
+            },
+            tools.len()
+        );
+    }
     if selected("ai") {
         let result = tokio::process::Command::new(&config.ai.codex_executable)
             .arg("--version")
@@ -545,7 +571,7 @@ async fn headless_esi(config: &Config, demo: bool, command: Command) -> Result<(
         | Command::Agent { .. } => unreachable!(),
         Command::Mine { .. } => unreachable!(),
         Command::Trade { .. } => unreachable!(),
-        Command::Doctor { .. } => unreachable!(),
+        Command::Doctor { .. } | Command::Mcp { .. } => unreachable!(),
     }
     Ok(())
 }
@@ -602,6 +628,15 @@ fn make_backend(config: &Config, demo: bool) -> Arc<dyn AiBackend> {
             max_line_bytes: config.ai.max_line_bytes,
             max_output_bytes: config.ai.max_output_bytes,
             web_search: config.ai.web_search,
+            mcp_executable: config.mcp.enabled.then(|| {
+                config
+                    .mcp
+                    .executable
+                    .clone()
+                    .or_else(|| std::env::current_exe().ok())
+                    .unwrap_or_else(|| "eventually".into())
+            }),
+            persist_sessions: config.ai.resume_sessions,
         })),
     }
 }
@@ -611,7 +646,15 @@ async fn headless(backend: Arc<dyn AiBackend>, prompt: String, policy: PromptPol
     let (_cancel_tx, cancel_rx) = watch::channel(false);
     let task = tokio::spawn(async move {
         backend
-            .run(AiRequest { prompt, policy }, tx, cancel_rx)
+            .run(
+                AiRequest {
+                    prompt,
+                    policy,
+                    resume_thread: None,
+                },
+                tx,
+                cancel_rx,
+            )
             .await
     });
     while let Some(event) = rx.recv().await {
@@ -622,6 +665,62 @@ async fn headless(backend: Arc<dyn AiBackend>, prompt: String, policy: PromptPol
         }
     }
     task.await.context("AI task failed")?.context("AI request")
+}
+
+fn configured_capabilities(config: &Config) -> Result<BTreeSet<Capability>> {
+    let mut capabilities = BTreeSet::from([Capability::PublicUniverse, Capability::LocalAnalytics]);
+    for name in &config.mcp.private_capabilities {
+        let capability = match name.as_str() {
+            "private-skills" => Capability::PrivateSkills,
+            "private-wallet" => Capability::PrivateWallet,
+            "private-mining" => Capability::PrivateMining,
+            "private-missions" => Capability::PrivateMissions,
+            "private-goals" => Capability::PrivateGoals,
+            other => anyhow::bail!("unknown MCP capability '{other}'"),
+        };
+        capabilities.insert(capability);
+    }
+    Ok(capabilities)
+}
+
+async fn headless_mcp(config: &Config, action: McpCommand) -> Result<()> {
+    let universe = UniverseDb::open(Config::universe_database_path()?)
+        .await
+        .ok();
+    let storage = Some(Storage::open(&Config::database_path()?).await?);
+    let capabilities = configured_capabilities(config)?;
+    let character_id = if capabilities.iter().any(Capability::is_private) {
+        let store = FileCredentialStore::new(Config::credentials_dir()?).await?;
+        store.active().await?
+    } else {
+        None
+    };
+    let server = ToolServer::new(
+        universe,
+        storage,
+        ServerConfig {
+            capabilities,
+            limits: Limits {
+                max_calls: config.mcp.max_tool_calls,
+                max_concurrent: config.mcp.max_concurrent_tools,
+                max_result_bytes: config.mcp.max_result_bytes,
+                max_search_results: config.mcp.max_search_results,
+                timeout: std::time::Duration::from_secs(config.mcp.tool_timeout_seconds),
+            },
+            character_id,
+        },
+    );
+    match action {
+        McpCommand::Serve => eventually_mcp::serve_stdio(server)
+            .await
+            .context("MCP server"),
+        McpCommand::Tools => {
+            for tool in server.tool_names() {
+                println!("{tool}");
+            }
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]

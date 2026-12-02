@@ -1,5 +1,18 @@
 # Architecture
 
+## M009 AI service boundary
+
+`eventually-mcp` is a read-only stdio facade over existing storage and universe
+queries. It owns protocol validation, capability gates, concurrency/call/time/
+result budgets, and provenance envelopes; it does not reimplement domain math
+or start an unbounded ESI scheduler. The CLI composes the same XDG databases
+and active-character credential reference used by the TUI.
+
+Codex receives the MCP subprocess definition through per-invocation config.
+The subprocess has protocol-only stdout, while stderr carries diagnostics.
+Private tools are opt-in and character-bound. Conversation metadata lives in
+ordinary application SQLite, separate from credentials and HTTP cache payloads.
+
 ## Mission and progression boundary
 
 `eventually-progression` contains deterministic mission validation, provenance, readiness, skill-point planning, and goal models. It has no HTTP, SQLite, AI, or Ratatui dependency. `eventually-storage` persists character-partitioned missions, objectives, sources, knowledge summaries, goals, dependencies, and agent bookmarks transactionally. The TUI owns editing and asynchronous orchestration; official facts are resolved through `eventually-universe` and existing market/navigation engines.

@@ -99,7 +99,8 @@ all state and active AI requests while waiting for a resize.
     nix flake check
 
 See [architecture](docs/ARCHITECTURE.md), [keybindings](docs/KEYBINDINGS.md),
-[Codex protocol](docs/CODEX_PROTOCOL.md), and [roadmap](docs/ROADMAP.md).
+[Codex protocol](docs/CODEX_PROTOCOL.md), [AI sessions](docs/AI.md),
+[local MCP tools](docs/MCP.md), and [roadmap](docs/ROADMAP.md).
 Public API and freshness behavior is documented in [ESI](docs/ESI.md).
 SSO registration and credential handling are documented in [AUTH](docs/AUTH.md).
 Static data handling is documented in [SDE](docs/SDE.md).

@@ -10,6 +10,7 @@ members = [
   "crates/eventually-market",
   "crates/eventually-navigation",
   "crates/eventually-progression",
+  "crates/eventually-mcp",
   "crates/eventually-tui",
   "crates/eventually-cli",
 ]
@@ -43,7 +44,7 @@ sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 tempfile = "3.23"
 thiserror = "2.0"
-tokio = { version = "1.48", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.48", features = ["fs", "io-std", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tokio-util = "0.7"
 toml = "0.9"
 tracing = "0.1"

@@ -14,6 +14,7 @@ pub enum PromptPolicy {
 pub struct AiRequest {
     pub prompt: String,
     pub policy: PromptPolicy,
+    pub resume_thread: Option<String>,
 }
 impl AiRequest {
     #[must_use]
@@ -113,6 +114,7 @@ mod tests {
                 AiRequest {
                     prompt: "mining".into(),
                     policy: PromptPolicy::Ask,
+                    resume_thread: None,
                 },
                 tx,
                 c,
@@ -135,7 +137,8 @@ mod tests {
                 .run(
                     AiRequest {
                         prompt: "x".into(),
-                        policy: PromptPolicy::Ask
+                        policy: PromptPolicy::Ask,
+                        resume_thread: None
                     },
                     tx,
                     rx

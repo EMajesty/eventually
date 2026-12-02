@@ -17,6 +17,8 @@ pub struct CodexOptions {
     pub max_line_bytes: usize,
     pub max_output_bytes: usize,
     pub web_search: Option<bool>,
+    pub mcp_executable: Option<PathBuf>,
+    pub persist_sessions: bool,
 }
 impl Default for CodexOptions {
     fn default() -> Self {
@@ -28,6 +30,8 @@ impl Default for CodexOptions {
             max_line_bytes: 1024 * 1024,
             max_output_bytes: 2 * 1024 * 1024,
             web_search: None,
+            mcp_executable: None,
+            persist_sessions: false,
         }
     }
 }
@@ -62,20 +66,37 @@ impl AiBackend for CodexBackend {
         }
         let work = Builder::new().prefix("eventually-codex-").tempdir()?;
         let mut cmd = Command::new(&self.options.executable);
-        cmd.args([
-            "exec",
-            "--json",
-            "--skip-git-repo-check",
-            "--sandbox",
-            "read-only",
-            "--ephemeral",
-            "--color",
-            "never",
-            "--config",
-            "approval_policy=\"never\"",
-            "--cd",
-        ])
-        .arg(work.path());
+        cmd.arg("exec");
+        if request.resume_thread.is_some() {
+            cmd.arg("resume");
+        }
+        cmd.args(["--json", "--skip-git-repo-check"]);
+        if request.resume_thread.is_none() {
+            cmd.args(["--sandbox", "read-only", "--color", "never", "--cd"])
+                .arg(work.path());
+            if !self.options.persist_sessions {
+                cmd.arg("--ephemeral");
+            }
+        } else {
+            // `exec resume` does not accept the top-level sandbox flag in 0.146.0.
+            cmd.args(["--config", "sandbox_mode=\"read-only\""]);
+        }
+        cmd.args(["--config", "approval_policy=\"never\""]);
+        if let Some(executable) = &self.options.mcp_executable {
+            let command = executable
+                .to_string_lossy()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"");
+            cmd.args([
+                "--config",
+                &format!("mcp_servers.eventually.command=\"{command}\""),
+            ]);
+            cmd.args([
+                "--config",
+                "mcp_servers.eventually.args=[\"mcp\",\"serve\"]",
+            ]);
+            cmd.args(["--config", "mcp_servers.eventually.startup_timeout_sec=10"]);
+        }
         if let Some(model) = &self.options.model {
             cmd.args(["--model", model]);
         }
@@ -84,6 +105,9 @@ impl AiBackend for CodexBackend {
         }
         if let Some(enabled) = self.options.web_search {
             cmd.args(["--config", &format!("features.web_search={enabled}")]);
+        }
+        if let Some(thread) = &request.resume_thread {
+            cmd.arg(thread);
         }
         cmd.arg("-")
             .stdin(Stdio::piped())
@@ -205,7 +229,8 @@ mod tests {
                 .run(
                     AiRequest {
                         prompt: "x".into(),
-                        policy: crate::PromptPolicy::Ask
+                        policy: crate::PromptPolicy::Ask,
+                        resume_thread: None,
                     },
                     tx,
                     rx
@@ -228,7 +253,8 @@ mod tests {
                 .run(
                     AiRequest {
                         prompt: "x".into(),
-                        policy: crate::PromptPolicy::Ask
+                        policy: crate::PromptPolicy::Ask,
+                        resume_thread: None,
                     },
                     tx,
                     rx
@@ -252,7 +278,8 @@ mod tests {
                 .run(
                     AiRequest {
                         prompt: "x".into(),
-                        policy: crate::PromptPolicy::Ask
+                        policy: crate::PromptPolicy::Ask,
+                        resume_thread: None,
                     },
                     tx,
                     rx
@@ -276,6 +303,7 @@ mod tests {
                     AiRequest {
                         prompt: "x".into(),
                         policy: crate::PromptPolicy::Ask,
+                        resume_thread: None,
                     },
                     tx,
                     rx,
@@ -301,6 +329,7 @@ mod tests {
                     AiRequest {
                         prompt: "x".into(),
                         policy: crate::PromptPolicy::Ask,
+                        resume_thread: None,
                     },
                     tx,
                     rx,

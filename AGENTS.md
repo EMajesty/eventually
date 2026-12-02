@@ -10,6 +10,9 @@ inspection, automated game input, credential capture, or secret logging.
 - eventually-core: domain state, modal input, commands, and configuration.
   It must not depend on Ratatui.
 - eventually-ai: backend interface, protocol boundary, and subprocesses.
+- eventually-mcp: read-only stdio MCP protocol, capability enforcement, and
+  bounded facades over deterministic services. It exposes no generic SQL,
+  filesystem, shell, credential, waypoint, or state-mutation tools.
 - eventually-tui: state orchestration and pure rendering.
 - eventually-cli: binary composition and headless commands.
 - eventually-esi: typed public ESI/SDE HTTP client and bounded scheduling.
@@ -65,6 +68,9 @@ inspection, automated game input, credential capture, or secret logging.
 - Documentation uses implemented/partial/experimental/unverified/planned as
   defined in `docs/IMPLEMENTATION_STATUS.md`; a command or type alone is not
   evidence that a workflow is implemented.
+- Public MCP capabilities may be enabled by default; private capabilities are
+  opt-in and character-bound. Keep MCP stdout protocol-only and diagnostics on
+  stderr.
 
 ## Delivery workflow
 

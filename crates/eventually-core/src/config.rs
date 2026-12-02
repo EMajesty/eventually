@@ -26,6 +26,35 @@ pub struct AiConfig {
     pub max_line_bytes: usize,
     pub max_output_bytes: usize,
     pub web_search: Option<bool>,
+    pub resume_sessions: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpSettings {
+    pub enabled: bool,
+    pub executable: Option<PathBuf>,
+    pub private_capabilities: Vec<String>,
+    pub max_tool_calls: usize,
+    pub max_concurrent_tools: usize,
+    pub max_result_bytes: usize,
+    pub max_search_results: usize,
+    pub tool_timeout_seconds: u64,
+    pub conversation_retention_days: u16,
+}
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            executable: None,
+            private_capabilities: vec![],
+            max_tool_calls: 12,
+            max_concurrent_tools: 2,
+            max_result_bytes: 32 * 1024,
+            max_search_results: 20,
+            tool_timeout_seconds: 15,
+            conversation_retention_days: 90,
+        }
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -229,6 +258,7 @@ impl Default for AiConfig {
             max_line_bytes: 1024 * 1024,
             max_output_bytes: 2 * 1024 * 1024,
             web_search: None,
+            resume_sessions: true,
         }
     }
 }
@@ -266,6 +296,7 @@ pub struct Config {
     pub mining: MiningSettings,
     pub trading: TradingSettings,
     pub navigation: NavigationSettings,
+    pub mcp: McpSettings,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -281,6 +312,7 @@ impl Default for Config {
             mining: MiningSettings::default(),
             trading: TradingSettings::default(),
             navigation: NavigationSettings::default(),
+            mcp: McpSettings::default(),
         }
     }
 }
@@ -318,6 +350,16 @@ impl Config {
         if self.ai.timeout_seconds == 0 {
             return Err(ConfigError::Validation(
                 "AI timeout must be positive".into(),
+            ));
+        }
+        if self.mcp.max_tool_calls == 0
+            || self.mcp.max_concurrent_tools == 0
+            || self.mcp.max_result_bytes < 1024
+            || self.mcp.max_search_results == 0
+            || self.mcp.tool_timeout_seconds == 0
+        {
+            return Err(ConfigError::Validation(
+                "MCP budgets must be positive and result size at least 1024 bytes".into(),
             ));
         }
         if self.ai.max_line_bytes < 1024 || self.ai.max_output_bytes < self.ai.max_line_bytes {
