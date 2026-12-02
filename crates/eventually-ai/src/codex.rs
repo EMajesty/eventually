@@ -265,30 +265,28 @@ mod tests {
     }
     #[tokio::test]
     async fn timeout() {
-        // Emit one partial byte first so the fixture proves the interpreter is
-        // running and keeps stdout open before the deadline is evaluated.
-        let (_d, p) = fake("printf x; while :; do :; done");
-        let (tx, _events) = mpsc::channel(8);
+        let (_d, p) = fake("sleep 10");
+        let (tx, mut events) = mpsc::channel(8);
         let (_c, rx) = watch::channel(false);
         let o = CodexOptions {
             executable: p,
             timeout: Duration::from_millis(100),
             ..CodexOptions::default()
         };
-        assert!(matches!(
-            CodexBackend::new(o)
-                .run(
-                    AiRequest {
-                        prompt: "x".into(),
-                        policy: crate::PromptPolicy::Ask,
-                        resume_thread: None,
-                    },
-                    tx,
-                    rx
-                )
-                .await,
-            Err(AiError::Timeout(_))
-        ))
+        let result = CodexBackend::new(o)
+            .run(
+                AiRequest {
+                    prompt: "x".into(),
+                    policy: crate::PromptPolicy::Ask,
+                    resume_thread: None,
+                },
+                tx,
+                rx,
+            )
+            .await;
+        // Keep the receiver alive until the subprocess result is observed.
+        assert!(events.try_recv().is_err());
+        assert!(matches!(result, Err(AiError::Timeout(_))))
     }
     #[tokio::test]
     async fn cancel() {

@@ -67,6 +67,7 @@ pub enum Command {
     Session(Vec<String>),
     Stats(Vec<String>),
     Plan(Vec<String>),
+    Fit(Vec<String>),
     Quit,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,7 +292,13 @@ impl CommandRegistry {
                     Command::Plan(args[1..].to_vec())
                 }
             }
-            "fit" => Command::Navigate(Page::Fittings),
+            "fit" => {
+                if args.len() == 1 {
+                    Command::Navigate(Page::Fittings)
+                } else {
+                    Command::Fit(args[1..].to_vec())
+                }
+            }
             "skills" => Command::Navigate(Page::Skills),
             "wallet" => Command::Navigate(Page::Wallet),
             "missions" => Command::Navigate(Page::Missions),
@@ -954,6 +961,18 @@ mod tests {
         assert_eq!(
             r.parse(":plan").unwrap().command,
             Command::Navigate(Page::Operations)
+        );
+    }
+    #[test]
+    fn fitting_commands_preserve_exact_arguments() {
+        let mut r = CommandRegistry::default();
+        assert_eq!(
+            r.parse(":fit new \"Mining Venture α\"").unwrap().command,
+            Command::Fit(vec!["new".into(), "Mining Venture α".into()])
+        );
+        assert_eq!(
+            r.parse(":fit").unwrap().command,
+            Command::Navigate(Page::Fittings)
         );
     }
 }

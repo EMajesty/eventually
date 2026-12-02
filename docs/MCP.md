@@ -52,8 +52,10 @@ The `[mcp]` table supports `enabled`, optional `executable`,
 `private_capabilities`, `max_tool_calls`, `max_concurrent_tools`,
 `max_result_bytes`, `max_search_results`, `tool_timeout_seconds`, and
 `conversation_retention_days`. Private names are `private-skills`,
-`private-wallet`, `private-mining`, `private-missions`, `private-goals`, and
-`private-history`.
+`private-wallet`, `private-mining`, `private-missions`, `private-goals`,
+`private-history`, and `private-fittings`. Fitting access is character-bound
+and exposes only `fitting_list` and `fitting_inspect`; editing and ESI writes
+are intentionally absent.
 Defaults are 12 calls, two concurrent calls, 32 KiB results, 20 search results,
 and 15 seconds per tool.
 

@@ -25,6 +25,11 @@ M011 adds deterministic cross-activity planning. Open Operations with
 profit`. The planner preserves unknown economics and never executes gameplay;
 see [operations](docs/OPERATIONS.md).
 
+M012 replaces the fittings placeholder with revisioned fitting profiles,
+exact EFT interchange, bounded structural/resource simulation, saved-fitting
+ESI models, and read-only fitting MCP services. Open it with `Space f`; see
+[fittings](docs/FITTINGS.md) and [simulation coverage](docs/FITTING_SIMULATION.md).
+
 ## Quick start
 
     nix develop
@@ -85,6 +90,8 @@ startup:
     cargo run -p eventually-cli -- ship "Venture"
     cargo run -p eventually-cli -- mine ores
     cargo run -p eventually-cli -- mine plan --duration 60m
+    cargo run -p eventually-cli -- fit import venture.eft
+    cargo run -p eventually-cli -- fit validate venture.eft
 
 In the TUI use `Space u` for SDE management, `Space e` for item intelligence,
 and `:item`, `:ship`, `:skill`, or `:agent` to inspect installed data. Static

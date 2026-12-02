@@ -31,6 +31,7 @@ pub enum Capability {
     PrivateMissions,
     PrivateGoals,
     PrivateHistory,
+    PrivateFittings,
 }
 impl Capability {
     #[must_use]
@@ -146,6 +147,13 @@ impl ToolServer {
                 "inspect_agent",
                 "skill_requirements",
             ])
+        }
+        if self
+            .config
+            .capabilities
+            .contains(&Capability::PrivateFittings)
+        {
+            x.extend(["fitting_list", "fitting_inspect"])
         }
         if self
             .config
@@ -273,6 +281,10 @@ impl ToolServer {
             self.require(Capability::PrivateWallet)?;
             return self.private_history(name, args).await;
         }
+        if matches!(name, "fitting_list" | "fitting_inspect") {
+            self.require(Capability::PrivateFittings)?;
+            return self.fittings(name, args).await;
+        }
         if matches!(name, "character_skills" | "skill_history") {
             self.require(Capability::PrivateSkills)?;
             return self.private_history(name, args).await;
@@ -387,6 +399,36 @@ impl ToolServer {
             .contains(&c)
             .then_some(())
             .ok_or(McpError::Permission(c))
+    }
+    async fn fittings(&self, name: &str, args: Value) -> Result<Envelope, McpError> {
+        let character = self
+            .config
+            .character_id
+            .ok_or(McpError::Permission(Capability::PrivateFittings))?;
+        let storage = self
+            .storage
+            .as_ref()
+            .ok_or_else(|| McpError::Unavailable("local storage unavailable".into()))?;
+        let mut rows = storage
+            .fittings(Some(character), false)
+            .await
+            .map_err(storage_error)?;
+        if name == "fitting_inspect" {
+            let id = id_arg(&args)?;
+            rows.retain(|x| x.id == id);
+            if rows.is_empty() {
+                return Err(McpError::Invalid(format!(
+                    "fitting {id} not found for active character"
+                )));
+            }
+        }
+        let mut e = env(
+            json!(rows.into_iter().take(50).collect::<Vec<_>>()),
+            "local character-partitioned fitting profiles",
+        );
+        e.unsupported
+            .push("MCP fitting mutation and in-game fitting changes".into());
+        Ok(e)
     }
     async fn mission(&self, name: &str, args: Value) -> Result<Envelope, McpError> {
         let character = self
@@ -782,7 +824,7 @@ fn tool_schema(name: &str) -> Value {
             json!({"query":{"type":"string"},"limit":{"type":"integer","minimum":1}})
         }
         "inspect_item" | "inspect_ship" | "inspect_skill" | "inspect_system" | "inspect_agent"
-        | "skill_requirements" | "mission_summary" | "mission_objectives" => {
+        | "skill_requirements" | "mission_summary" | "mission_objectives" | "fitting_inspect" => {
             json!({"id":{"type":"integer","minimum":1}})
         }
         "route_calculate" => {
@@ -839,7 +881,10 @@ fn tool_schema(name: &str) -> Value {
             "isk_per_m3",
             "cost_isk"
         ])
-    } else if name.starts_with("inspect_") || name == "skill_requirements" {
+    } else if name.starts_with("inspect_")
+        || name == "skill_requirements"
+        || name == "fitting_inspect"
+    {
         json!(["id"])
     } else {
         json!([])
@@ -959,6 +1004,44 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.completeness, "observed_samples_only");
+    }
+    #[tokio::test]
+    async fn fitting_tools_are_opt_in_and_character_isolated() {
+        let storage = Storage::memory().await.unwrap();
+        let fit = eventually_fitting::Fitting {
+            id: None,
+            character_id: Some(7),
+            name: "Venture".into(),
+            ship_type_id: Some(32880),
+            ship_name: "Venture".into(),
+            items: Vec::new(),
+            notes: String::new(),
+        };
+        storage
+            .save_fitting(Some(7), "manual", None, &fit, "{}")
+            .await
+            .unwrap();
+        let mut config = ServerConfig::default();
+        config.capabilities.insert(Capability::PrivateFittings);
+        config.character_id = Some(8);
+        let server = ToolServer::new(None, Some(storage.clone()), config);
+        let result = server.call("fitting_list", json!({})).await.unwrap();
+        assert_eq!(result.data, json!([]));
+        let mut config = ServerConfig::default();
+        config.capabilities.insert(Capability::PrivateFittings);
+        config.character_id = Some(7);
+        let server = ToolServer::new(None, Some(storage), config);
+        assert_eq!(
+            server
+                .call("fitting_list", json!({}))
+                .await
+                .unwrap()
+                .data
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
     }
     #[test]
     fn analytical_registry_has_no_writes() {

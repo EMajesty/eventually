@@ -25,6 +25,7 @@ eventually-market = { path = "../eventually-market" }
 eventually-navigation = { path = "../eventually-navigation" }
 eventually-history = { path = "../eventually-history" }
 eventually-planner = { path = "../eventually-planner" }
+eventually-fitting = { path = "../eventually-fitting" }
 serde_json.workspace = true
 eventually-mcp = { path = "../eventually-mcp" }
 rust_decimal.workspace = true

@@ -96,6 +96,11 @@ applies. Practical headless commands include `eventually mine profile`,
 M007 supplies static-gate jump distances for candidate and hauling routes. It
 does not infer live belt contents, temporary connections, competition, or safety.
 
+M012 fittings may supply verified mining modules, skill context, mining-hold
+capacity, and supported yield to this engine. The Venture calculator remains
+authoritative until equivalent fitting effects are covered; manual measured
+yield overrides remain available and bonuses are never applied twice.
+
 ## M007B correctness audit
 
 CCP's Catalyst update made mining-laser cycles four times faster while reducing

@@ -9,6 +9,7 @@ rust-version.workspace = true
 eventually-progression = { path = "../eventually-progression" }
 eventually-history = { path = "../eventually-history" }
 eventually-planner = { path = "../eventually-planner" }
+eventually-fitting = { path = "../eventually-fitting" }
 serde.workspace = true
 rust_decimal.workspace = true
 serde_json.workspace = true

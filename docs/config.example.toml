@@ -46,6 +46,7 @@ private_context_enabled = false
 # EVENTUALLY never edits ~/.codex/config.toml.
 enabled = false
 # executable = "/absolute/path/to/eventually"
+# Opt-in examples: "private-skills", "private-wallet", "private-fittings".
 private_capabilities = []
 # Available private groups include private-history in addition to the documented
 # wallet, skills, mining, missions, and goals groups.

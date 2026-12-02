@@ -1,9 +1,8 @@
 # Roadmap
 
-M011 is the current milestone: deterministic cross-activity operations
-planning, transparent preference comparison, Pareto alternatives, persistent
-proposals, and read-only MCP explanation. Broader market discovery, richer
-provider adapters, and calibrated exploration returns remain future work.
+M012 is the current milestone: fitting profiles and EFT interchange,
+structural validation, bounded native simulation, and read-only fitting tools.
+Full Dogma simulation and a richer interactive editor remain future work.
 
 - M001: application foundation and Codex advisor.
 - M002: public ESI HTTP, persistent caching, scheduling, public data pages,
@@ -26,7 +25,8 @@ provider adapters, and calibrated exploration returns remain future work.
   character-partitioned conversation records.
 - M010: historical observations, captain's log, career analytics and expanded
   read-only analytical MCP coverage.
-- M011: cross-activity optimization and operational planning (current).
+- M011: cross-activity optimization and operational planning.
+- M012: ship fitting intelligence and bounded simulation (current).
 
-M001 through M010 are implemented to the coverage recorded in IMPLEMENTATION_STATUS.md. Later milestones must preserve the advisory-only
+M001 through M011 are implemented to the coverage recorded in IMPLEMENTATION_STATUS.md. Later milestones must preserve the advisory-only
 boundary and must not automate gameplay or inspect client memory.

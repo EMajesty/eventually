@@ -65,6 +65,10 @@ inspection, automated game input, credential capture, or secret logging.
   scoring, Pareto comparison, and bounded sequencing. Providers must adapt
   existing engine results; never duplicate their calculations or coerce unknown
   financial values to zero.
+- eventually-fitting: pure stable-ID fitting models, EFT interchange,
+  structural validation, simulation contracts, bounded native calculations,
+  and valuation. Unsupported Dogma effects stay explicit; never infer an
+  active fit from a saved EVE fitting.
 - Route security rules are hard constraints. Relative risk is transparent and
   comparative, never a calibrated safety probability.
 - ESI writes require explicit user intent and confirmation. AI must never

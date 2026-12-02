@@ -86,6 +86,11 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Import, export, or inspect a local EFT fitting file.
+    Fit {
+        #[arg(trailing_var_arg = true)]
+        args: Vec<String>,
+    },
 }
 #[derive(Debug, Subcommand)]
 enum McpCommand {
@@ -128,6 +133,7 @@ async fn main() -> Result<()> {
             Command::Trade { args } => headless_trade(&config, args).await,
             Command::History { args } => headless_history(&config, args).await,
             Command::Plan { args } => headless_plan(&config, args).await,
+            Command::Fit { args } => headless_fit(args).await,
             command => headless_esi(&config, cli.demo, command).await,
         };
     }
@@ -582,7 +588,8 @@ async fn headless_esi(config: &Config, demo: bool, command: Command) -> Result<(
         | Command::Ship { .. }
         | Command::Skill { .. }
         | Command::Agent { .. }
-        | Command::History { .. } => unreachable!(),
+        | Command::History { .. }
+        | Command::Fit { .. } => unreachable!(),
         Command::Plan { .. } => unreachable!(),
         Command::Mine { .. } => unreachable!(),
         Command::Trade { .. } => unreachable!(),
@@ -885,11 +892,108 @@ fn configured_capabilities(config: &Config) -> Result<BTreeSet<Capability>> {
             "private-missions" => Capability::PrivateMissions,
             "private-goals" => Capability::PrivateGoals,
             "private-history" => Capability::PrivateHistory,
+            "private-fittings" => Capability::PrivateFittings,
             other => anyhow::bail!("unknown MCP capability '{other}'"),
         };
         capabilities.insert(capability);
     }
     Ok(capabilities)
+}
+
+async fn headless_fit(args: Vec<String>) -> Result<()> {
+    use eventually_fitting::{ResolvedType, Slot};
+    use std::collections::BTreeMap;
+    let action = args.first().map(String::as_str).unwrap_or("help");
+    let path = args
+        .get(1)
+        .context("fit import/export/validate/simulate requires an EFT file")?;
+    let text = tokio::fs::read_to_string(path)
+        .await
+        .context("read EFT fitting")?;
+    let db = UniverseDb::open(Config::universe_database_path()?)
+        .await
+        .context("open installed SDE; run eventually sde install")?;
+    let mut names = Vec::new();
+    if let Some(header) = text.lines().next() {
+        if let Some(inner) = header.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+            if let Some((ship, _)) = inner.split_once(',') {
+                names.push(ship.trim().to_owned());
+            }
+        }
+    }
+    for line in text.lines().skip(1) {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('[') {
+            continue;
+        }
+        for part in line.split(',') {
+            let name = part
+                .trim()
+                .rsplit_once(" x")
+                .filter(|(_, q)| q.parse::<u32>().is_ok())
+                .map_or(part.trim(), |(n, _)| n.trim());
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    names.dedup();
+    let mut resolved = BTreeMap::new();
+    for name in names {
+        let hit = db
+            .search(&name, 8)
+            .await?
+            .into_iter()
+            .find(|x| x.name.eq_ignore_ascii_case(&name))
+            .with_context(|| format!("unknown EFT item '{name}'"))?;
+        let item = db
+            .item(hit.id)
+            .await?
+            .with_context(|| format!("missing SDE type {}", hit.id))?;
+        let group = item.group_name.unwrap_or_default().to_ascii_lowercase();
+        let slot = if hit.kind == EntityKind::Ship {
+            Slot::Cargo
+        } else if group.contains("drone") {
+            Slot::Drone
+        } else if group.contains("rig") {
+            Slot::Rig
+        } else if group.contains("subsystem") {
+            Slot::Subsystem
+        } else if group.contains("low") || group.contains("upgrade") {
+            Slot::Low
+        } else if group.contains("shield")
+            || group.contains("propulsion")
+            || group.contains("scanner")
+        {
+            Slot::Mid
+        } else {
+            Slot::High
+        };
+        resolved.insert(
+            name.to_ascii_lowercase(),
+            ResolvedType {
+                type_id: i32::try_from(hit.id).context("type ID out of range")?,
+                slot,
+            },
+        );
+    }
+    let fit = eventually_fitting::parse_eft(&text, |name| {
+        resolved.get(&name.to_ascii_lowercase()).cloned()
+    })?;
+    match action {
+        "import" | "export" => print!("{}", eventually_fitting::export_eft(&fit)),
+        "validate" => println!(
+            "parsed {} on {} with {} entries; structural validation requires resolved SDE Dogma metadata",
+            fit.name,
+            fit.ship_name,
+            fit.items.len()
+        ),
+        "simulate" => println!(
+            "{}: native baseline available after structural SDE metadata resolution; full Dogma simulation is unsupported",
+            fit.name
+        ),
+        _ => anyhow::bail!("fit expects import, export, validate, or simulate"),
+    };
+    Ok(())
 }
 
 async fn headless_mcp(config: &Config, action: McpCommand) -> Result<()> {

@@ -255,6 +255,21 @@ pub struct CharacterOrder {
     pub escrow: Option<f64>,
 }
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct SavedFittingItem {
+    pub type_id: i64,
+    pub quantity: i64,
+    pub flag: String,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct SavedFitting {
+    pub fitting_id: i64,
+    pub name: String,
+    pub ship_type_id: i64,
+    pub items: Vec<SavedFittingItem>,
+    #[serde(default)]
+    pub description: String,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct WalletJournalEntry {
     pub id: i64,
     pub date: String,

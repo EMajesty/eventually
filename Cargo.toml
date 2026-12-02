@@ -12,6 +12,7 @@ members = [
   "crates/eventually-progression",
   "crates/eventually-history",
   "crates/eventually-planner",
+  "crates/eventually-fitting",
   "crates/eventually-mcp",
   "crates/eventually-tui",
   "crates/eventually-cli",

@@ -1,5 +1,14 @@
 # Architecture
 
+## M012 fitting boundary
+
+`eventually-fitting` owns stable-ID profiles, exact EFT interchange, structural
+validation, simulation contracts, the bounded native baseline, and decimal
+valuation. Storage persists character-partitioned revisions. ESI may import
+saved fittings with explicit read scope; these are never the active ship.
+TUI, CLI and MCP reuse the same domain/storage paths. Full Dogma remains
+outside native coverage and the verified mining calculator owns Venture yield.
+
 ## M011 planner boundary
 
 `eventually-planner` owns typed hard constraints, feasibility reasons,

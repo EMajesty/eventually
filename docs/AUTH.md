@@ -20,7 +20,7 @@ The host, port, path, and spelling must equal a registered redirect. The port an
 
 ## Requested capabilities
 
-M003 requests only these read scopes: `esi-location.read_location.v1`, `esi-location.read_ship_type.v1`, `esi-location.read_online.v1`, `esi-skills.read_skills.v1`, `esi-skills.read_skillqueue.v1`, `esi-wallet.read_character_wallet.v1`, `esi-assets.read_assets.v1`, `esi-industry.read_character_mining.v1`, and `esi-markets.read_character_orders.v1`. Wallet balance, journal, and transaction endpoints use the character-wallet scope. Missing grants remain unavailable. Use `:auth scopes` and `:auth renew` after changing registered permissions.
+M003 requests only these read scopes: `esi-location.read_location.v1`, `esi-location.read_ship_type.v1`, `esi-location.read_online.v1`, `esi-skills.read_skills.v1`, `esi-skills.read_skillqueue.v1`, `esi-wallet.read_character_wallet.v1`, `esi-assets.read_assets.v1`, `esi-industry.read_character_mining.v1`, and `esi-markets.read_character_orders.v1`. Wallet balance, journal, and transaction endpoints use the character-wallet scope. M012 optionally adds `esi-fittings.read_fittings.v1` after explicit capability enablement; it reads saved fittings, not the active fit, and no fitting-write scope is requested. Missing grants remain unavailable. Use `:auth scopes` and `:auth renew` after changing registered permissions.
 
 M007 optionally requests `esi-ui.write_waypoint.v1` only when
 `navigation.waypoint_enabled = true`. Existing users enable it deliberately and

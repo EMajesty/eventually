@@ -87,3 +87,9 @@ History: `Space g`, `:log`, `:log add <note>`, `:log search <query>`,
 `:plan`, `:plan --duration 90m`, `:plan --duration 60m --budget 5m --highsec`,
 and `:plan --duration 120m --priority profit|progression`. Plans never trigger
 waypoint or gameplay writes.
+
+Fittings: `Space f`, `:fit`, `:fit new <hull>`, `:fit import <file>`,
+`:fit load <name>`, `:fit validate`, `:fit simulate`, `:fit cost`,
+`:fit compare <name>`, and `:fit backend`. Editor actions follow shared panel
+navigation. Profile deletion requires explicit confirmation; there is no
+binding or command that changes an in-game fitting.

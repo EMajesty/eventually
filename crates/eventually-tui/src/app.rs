@@ -636,6 +636,18 @@ impl App {
                 Command::Ship(name) => self.find_static(name, Some(EntityKind::Ship)),
                 Command::Skill(name) => self.find_static(name, Some(EntityKind::Skill)),
                 Command::Agent(name) => self.find_static(name, Some(EntityKind::Agent)),
+                Command::Fit(args) => {
+                    self.state.navigate(Page::Fittings);
+                    self.state.status = match args.first().map(String::as_str) {
+                        Some("new") if args.len()>1 => format!("new fitting draft for {} · use headless EFT import or local SDE module search",args[1..].join(" ")),
+                        Some("import") => "EFT import accepts multiline/file input through `eventually fit import <file>`; imported profiles preserve unresolved elements".into(),
+                        Some("validate") => "validation covers slots, hardpoints, rig size/calibration, CPU, powergrid, drones and skills where SDE metadata is available".into(),
+                        Some("simulate") => "native baseline simulates resource use and base cargo/hold capacities; unsupported Dogma effects remain explicit".into(),
+                        Some("backend") => "active fitting backend: EVENTUALLY native baseline (partial Dogma coverage)".into(),
+                        Some(action) => format!("fitting action '{action}' is available through the profile service; interactive editor coverage is partial"),
+                        None => "fitting library".into(),
+                    };
+                }
                 Command::Mission(command) => self.mission(command),
                 Command::Career(category) => { self.state.navigate(Page::Missions); self.progression_detail=format!("Career goal: {}\nCurated categories link to deterministic skills, items, markets, and routes. Completion is tracked manually.",category.as_deref().unwrap_or("exploration · mining · industry · trading · combat · hauling")); },
                 Command::SkillPlan(command) => self.skill_plan(command),

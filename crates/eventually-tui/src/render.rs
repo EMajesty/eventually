@@ -73,13 +73,56 @@ fn body(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
         Page::StaticData => static_data(frame, area, app),
         Page::History => history(frame, area, app, class),
         Page::Operations => operations(frame, area, app, class),
+        Page::Fittings => fittings(frame, area, app, class),
         Page::Help => frame.render_widget(Paragraph::new(
             "NORMAL  j/k move · gg/G ends · Ctrl+d/u half page\n        h/l or Tab panels · / search · : command\n        Space leader · ? help · Esc normal\n\nCOMMAND :ask <prompt> · :research <prompt> · :ai cancel\n        :dashboard · :market · :mining · :intel · :route\n        :fit · :skills · :wallet · :missions · :q"
         ).wrap(Wrap { trim: false }).scroll((app.state.scroll, 0)), area),
         Page::Doctor=>frame.render_widget(Paragraph::new(format!("READINESS\n\n{}\n\nRun :doctor [auth|esi|sde|ai] to narrow checks.\nHeadless: eventually doctor",app.state.status)).block(panel_block("Doctor",true,app)).wrap(Wrap{trim:false}),area),
-        page => frame.render_widget(Paragraph::new(format!(
-            "{}\n\nNot yet implemented. No live data is shown.", page.title()
-        )).block(panel_block(page.title(), true, app)).wrap(Wrap { trim: false }), area),
+    }
+}
+
+fn fittings(frame: &mut Frame, area: Rect, app: &App, class: LayoutClass) {
+    let library = "FITTING LIBRARY\n\nPersistent, character-partitioned local profiles\nEFT import/export · revisions · EVE saved-fit provenance\n\n:fit new Venture\n:fit import <file>\n:fit load <name> · :fit duplicate\n:fit delete (confirmation required)";
+    let slots = "FITTING EDITOR\n\nLOW / MID / HIGH / RIG / SUBSYSTEM\nDrones and cargo remain distinct from fitted modules.\n\nExact SDE IDs are used internally. Unknown EFT names are rejected rather than fuzzily substituted.";
+    let simulation = format!(
+        "VALIDATION & SIMULATION\n\n{}\n\nNative coverage: slot/resource budgets, cargo and mining hold.\nMining yield continues to use the verified Venture service.\nUnavailable: full Dogma, capacitor, weapons, active tank and heat.",
+        app.state.status
+    );
+    let panels = [
+        ("Library", library),
+        ("Slots", slots),
+        ("Simulation", simulation.as_str()),
+    ];
+    if class == LayoutClass::Compact {
+        let rows = Layout::vertical([
+            Constraint::Percentage(30),
+            Constraint::Percentage(36),
+            Constraint::Percentage(34),
+        ])
+        .split(area);
+        for (i, ((title, text), rect)) in panels.iter().zip(rows.iter()).enumerate() {
+            frame.render_widget(
+                Paragraph::new(*text)
+                    .block(panel_block(title, app.state.panel == i, app))
+                    .wrap(Wrap { trim: false }),
+                *rect,
+            );
+        }
+    } else {
+        let cols = Layout::horizontal([
+            Constraint::Percentage(28),
+            Constraint::Percentage(38),
+            Constraint::Percentage(34),
+        ])
+        .split(area);
+        for (i, ((title, text), rect)) in panels.iter().zip(cols.iter()).enumerate() {
+            frame.render_widget(
+                Paragraph::new(*text)
+                    .block(panel_block(title, app.state.panel == i, app))
+                    .wrap(Wrap { trim: false }),
+                *rect,
+            );
+        }
     }
 }
 
@@ -1456,6 +1499,28 @@ mod tests {
                 .collect::<String>();
             assert!(content.contains("Sparse observations"));
             assert!(content.contains("History summary") || content.contains("Analytics"));
+        }
+    }
+    #[test]
+    fn fitting_workspace_is_adaptive_and_reports_coverage() {
+        for width in [40, 80, 120] {
+            let backend = TestBackend::new(width, 40);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let app = App::new(
+                AppState::new(Page::Fittings, false),
+                InputEngine::default(),
+                Arc::new(MockBackend),
+            );
+            terminal.draw(|frame| render(frame, &app)).unwrap();
+            let content = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>();
+            assert!(content.contains("Library"));
+            assert!(content.contains("Dogma"));
         }
     }
 }

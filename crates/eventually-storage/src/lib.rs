@@ -1,3 +1,4 @@
+use eventually_fitting::Fitting;
 use eventually_history::{
     ActivityKind, ActivitySession, CareerEvent, EventCategory, Observation, ObservationKind,
     SessionState,
@@ -135,8 +136,114 @@ pub struct SavedOperationPlan {
     pub archived: bool,
     pub activity_session_id: Option<i64>,
 }
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredFitting {
+    pub id: i64,
+    pub character_id: Option<i64>,
+    pub source: String,
+    pub eve_fitting_id: Option<i64>,
+    pub fitting: Fitting,
+    pub assumptions_json: String,
+    pub created_at: i64,
+    pub modified_at: i64,
+    pub archived: bool,
+}
 
 impl Storage {
+    pub async fn save_fitting(
+        &self,
+        character_id: Option<i64>,
+        source: &str,
+        eve_fitting_id: Option<i64>,
+        fitting: &Fitting,
+        assumptions_json: &str,
+    ) -> Result<i64, StorageError> {
+        let now = unix_now();
+        let payload = serde_json::to_string(fitting)?;
+        let mut tx = self.pool.begin().await?;
+        let id=sqlx::query("INSERT INTO fitting_profiles(character_id,name,source,eve_fitting_id,fitting_json,assumptions_json,notes,created_at,modified_at,archived) VALUES(?,?,?,?,?,?,?,?,?,0)")
+            .bind(character_id).bind(&fitting.name).bind(source).bind(eve_fitting_id).bind(&payload).bind(assumptions_json).bind(&fitting.notes).bind(now).bind(now).execute(&mut *tx).await?.last_insert_rowid();
+        sqlx::query("INSERT INTO fitting_revisions(fitting_id,revision,fitting_json,created_at) VALUES(?,1,?,?)").bind(id).bind(payload).bind(now).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+    pub async fn update_fitting(
+        &self,
+        id: i64,
+        character_id: Option<i64>,
+        fitting: &Fitting,
+    ) -> Result<bool, StorageError> {
+        let payload = serde_json::to_string(fitting)?;
+        let mut tx = self.pool.begin().await?;
+        let owned=sqlx::query("SELECT COALESCE(MAX(revision),0)+1 FROM fitting_revisions WHERE fitting_id=? AND EXISTS(SELECT 1 FROM fitting_profiles WHERE id=? AND character_id IS ?)").bind(id).bind(id).bind(character_id).fetch_one(&mut *tx).await?.get::<i64,_>(0);
+        if owned == 1
+            && sqlx::query("SELECT 1 FROM fitting_profiles WHERE id=? AND character_id IS ?")
+                .bind(id)
+                .bind(character_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .is_none()
+        {
+            return Ok(false);
+        }
+        sqlx::query("UPDATE fitting_profiles SET name=?,fitting_json=?,notes=?,modified_at=? WHERE id=? AND character_id IS ?").bind(&fitting.name).bind(&payload).bind(&fitting.notes).bind(unix_now()).bind(id).bind(character_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO fitting_revisions(fitting_id,revision,fitting_json,created_at) VALUES(?,?,?,?)").bind(id).bind(owned).bind(payload).bind(unix_now()).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+    pub async fn fittings(
+        &self,
+        character_id: Option<i64>,
+        include_archived: bool,
+    ) -> Result<Vec<StoredFitting>, StorageError> {
+        let rows=sqlx::query("SELECT id,character_id,source,eve_fitting_id,fitting_json,assumptions_json,created_at,modified_at,archived FROM fitting_profiles WHERE character_id IS ? AND (? OR archived=0) ORDER BY modified_at DESC,id DESC").bind(character_id).bind(include_archived).fetch_all(&self.pool).await?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(StoredFitting {
+                    id: r.get(0),
+                    character_id: r.get(1),
+                    source: r.get(2),
+                    eve_fitting_id: r.get(3),
+                    fitting: serde_json::from_str(&r.get::<String, _>(4))?,
+                    assumptions_json: r.get(5),
+                    created_at: r.get(6),
+                    modified_at: r.get(7),
+                    archived: r.get(8),
+                })
+            })
+            .collect()
+    }
+    pub async fn archive_fitting(
+        &self,
+        id: i64,
+        character_id: Option<i64>,
+    ) -> Result<bool, StorageError> {
+        Ok(sqlx::query(
+            "UPDATE fitting_profiles SET archived=1,modified_at=? WHERE id=? AND character_id IS ?",
+        )
+        .bind(unix_now())
+        .bind(id)
+        .bind(character_id)
+        .execute(&self.pool)
+        .await?
+        .rows_affected()
+            != 0)
+    }
+    pub async fn delete_fitting(
+        &self,
+        id: i64,
+        character_id: Option<i64>,
+    ) -> Result<bool, StorageError> {
+        Ok(
+            sqlx::query("DELETE FROM fitting_profiles WHERE id=? AND character_id IS ?")
+                .bind(id)
+                .bind(character_id)
+                .execute(&self.pool)
+                .await?
+                .rows_affected()
+                != 0,
+        )
+    }
     pub async fn record_observation(
         &self,
         observation: &Observation,
@@ -1400,5 +1507,33 @@ mod tests {
         assert!(db.archive_operation_plan(id, 7).await.unwrap());
         assert!(db.operation_plans(7, false).await.unwrap().is_empty());
         assert!(db.delete_operation_plan(id, 7).await.unwrap());
+    }
+    #[tokio::test]
+    async fn fittings_are_revisioned_and_character_isolated() {
+        let db = Storage::memory().await.unwrap();
+        let mut fit = eventually_fitting::Fitting {
+            id: None,
+            character_id: Some(7),
+            name: "Venture Alpha".into(),
+            ship_type_id: Some(32880),
+            ship_name: "Venture".into(),
+            items: Vec::new(),
+            notes: "manual".into(),
+        };
+        let id = db
+            .save_fitting(Some(7), "eft", None, &fit, "{}")
+            .await
+            .unwrap();
+        assert_eq!(db.fittings(Some(7), false).await.unwrap().len(), 1);
+        assert!(db.fittings(Some(8), false).await.unwrap().is_empty());
+        fit.name = "Venture Beta".into();
+        assert!(db.update_fitting(id, Some(7), &fit).await.unwrap());
+        assert_eq!(
+            db.fittings(Some(7), false).await.unwrap()[0].fitting.name,
+            "Venture Beta"
+        );
+        assert!(db.archive_fitting(id, Some(7)).await.unwrap());
+        assert!(db.fittings(Some(7), false).await.unwrap().is_empty());
+        assert!(db.delete_fitting(id, Some(7)).await.unwrap());
     }
 }

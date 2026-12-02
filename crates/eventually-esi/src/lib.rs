@@ -731,6 +731,24 @@ impl EsiClient {
         )
         .await
     }
+    /// Reads character-saved fittings. This is not the active ship fitting and
+    /// requires the explicit `esi-fittings.read_fittings.v1` grant.
+    pub async fn character_fittings(
+        &self,
+        id: i64,
+        context: &str,
+        token: &str,
+        force: bool,
+    ) -> Result<Cached<Vec<models::SavedFitting>>, EsiError> {
+        self.authenticated_get(
+            id,
+            context,
+            token,
+            &format!("/characters/{id}/fittings"),
+            force,
+        )
+        .await
+    }
     pub async fn wallet_journal(
         &self,
         id: i64,
