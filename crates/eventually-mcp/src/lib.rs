@@ -546,7 +546,7 @@ impl ToolServer {
         Ok(e)
     }
     async fn market(&self, name: &str, args: Value) -> Result<Envelope, McpError> {
-        use eventually_market::{DiscoveryConstraints, RouteMetric};
+        use eventually_market::DiscoveryConstraints;
         let storage = self
             .storage
             .as_ref()
@@ -668,23 +668,73 @@ impl ToolServer {
                 .push("availability of asteroid resources is not inferred".into());
             return Ok(e);
         }
-        let mut routes = std::collections::HashMap::new();
-        for from in &orders {
-            for to in &orders {
-                if let (Some(a), Some(b)) = (from.order.system_id, to.order.system_id) {
-                    if a == b {
-                        routes.insert(
-                            (from.order.location_id, to.order.location_id),
-                            RouteMetric {
-                                jumps: 0,
-                                seconds: 0,
-                                allowed: true,
-                            },
-                        );
-                    }
-                }
-            }
-        }
+        let db = self.universe.as_ref().ok_or_else(|| {
+            McpError::Unavailable(
+                "market discovery requires the installed SDE for constrained routes".into(),
+            )
+        })?;
+        let systems = db
+            .navigation_systems()
+            .await
+            .map_err(universe_error)?
+            .into_iter()
+            .map(|(s, stations)| System {
+                id: s.id,
+                name: s.name,
+                constellation_id: s.constellation_id,
+                region_id: s.region_id,
+                security: s.security_status,
+                npc_stations: stations,
+            });
+        let connections = db
+            .stargate_connections()
+            .await
+            .map_err(universe_error)?
+            .into_iter()
+            .map(|x| Connection {
+                from: x.from_system_id,
+                to: x.to_system_id,
+            });
+        let graph =
+            Graph::new(systems, connections).map_err(|e| McpError::Unavailable(e.to_string()))?;
+        let maximum_jumps = args
+            .get("maximum_jumps")
+            .and_then(Value::as_u64)
+            .unwrap_or(100)
+            .clamp(1, 1000) as u16;
+        let highsec_only = args
+            .get("highsec_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let seconds_per_jump = args
+            .get("seconds_per_jump")
+            .and_then(Value::as_u64)
+            .unwrap_or(60)
+            .clamp(1, 3600);
+        let locations: Vec<_> = orders
+            .iter()
+            .filter_map(|x| {
+                x.order
+                    .system_id
+                    .map(|system| (x.order.location_id, system))
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let route_budget = self
+            .config
+            .limits
+            .max_search_results
+            .saturating_mul(self.config.limits.max_search_results)
+            .clamp(1, 10_000);
+        let routes = market_routes(
+            &graph,
+            &locations,
+            maximum_jumps,
+            highsec_only,
+            seconds_per_jump,
+            route_budget,
+        );
         let opportunities = eventually_market::discover(
             &orders,
             &coverage,
@@ -768,9 +818,11 @@ impl ToolServer {
         }
         let mut e = env(
             json!(opportunities),
-            "active cached ESI snapshots + deterministic market execution",
+            "active cached ESI snapshots + deterministic market execution + official SDE stargate graph",
         );
-        e.warnings.push("only same-system routes are evaluated by the isolated MCP process; use the TUI for full local-graph routing".into());
+        e.assumptions.push(format!(
+            "routes are static stargates; maximum {maximum_jumps} jumps; highsec_only={highsec_only}"
+        ));
         e.unsupported
             .push("live refresh and market mutations".into());
         Ok(e)
@@ -1168,6 +1220,50 @@ impl ToolServer {
             .push("live resource discovery and guaranteed speculative order fills".into());
         Ok(e)
     }
+}
+
+fn market_routes(
+    graph: &Graph,
+    locations: &[(i64, i64)],
+    maximum_jumps: u16,
+    highsec_only: bool,
+    seconds_per_jump: u64,
+    budget: usize,
+) -> std::collections::HashMap<(i64, i64), eventually_market::RouteMetric> {
+    let constraints = Constraints {
+        maximum_jumps,
+        highsec_only,
+        ..Constraints::default()
+    };
+    let mut routes = std::collections::HashMap::new();
+    let mut evaluated = 0;
+    for &(from_location, from_system) in locations {
+        for &(to_location, to_system) in locations {
+            if evaluated >= budget {
+                return routes;
+            }
+            evaluated += 1;
+            if let Ok(route) = graph.route(
+                from_system,
+                to_system,
+                &constraints,
+                Strategy::Shortest,
+                &std::collections::HashMap::new(),
+                RiskWeights::default(),
+            ) {
+                let jumps = u16::try_from(route.jumps).unwrap_or(u16::MAX);
+                routes.insert(
+                    (from_location, to_location),
+                    eventually_market::RouteMetric {
+                        jumps,
+                        seconds: u64::from(jumps).saturating_mul(seconds_per_jump),
+                        allowed: true,
+                    },
+                );
+            }
+        }
+    }
+    routes
 }
 
 fn env(data: Value, source: &'static str) -> Envelope {
@@ -1585,5 +1681,43 @@ mod tests {
             quote.source,
             "active cached ESI snapshot + deterministic acquisition service"
         );
+    }
+    #[test]
+    fn market_route_adapter_matches_navigation_constraints() {
+        let systems = [
+            System {
+                id: 1,
+                name: "A".into(),
+                constellation_id: 1,
+                region_id: 1,
+                security: 0.9,
+                npc_stations: 1,
+            },
+            System {
+                id: 2,
+                name: "B".into(),
+                constellation_id: 1,
+                region_id: 1,
+                security: 0.2,
+                npc_stations: 1,
+            },
+            System {
+                id: 3,
+                name: "C".into(),
+                constellation_id: 1,
+                region_id: 1,
+                security: 0.9,
+                npc_stations: 1,
+            },
+        ];
+        let graph = Graph::new(
+            systems,
+            [Connection { from: 1, to: 2 }, Connection { from: 2, to: 3 }],
+        )
+        .unwrap();
+        let locations = [(100, 1), (300, 3)];
+        assert!(market_routes(&graph, &locations, 2, false, 60, 10).contains_key(&(100, 300)));
+        assert!(!market_routes(&graph, &locations, 2, true, 60, 10).contains_key(&(100, 300)));
+        assert!(!market_routes(&graph, &locations, 1, false, 60, 10).contains_key(&(100, 300)));
     }
 }

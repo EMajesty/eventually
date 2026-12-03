@@ -26,6 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
+    io::AsyncWriteExt,
     sync::{mpsc, watch},
     task::JoinHandle,
 };
@@ -112,6 +113,7 @@ enum UniverseEvent {
     Installed(UniverseDb, String),
     Failed(String),
     Finder(u64, Vec<FinderResult>),
+    Clipboard(Result<(), String>),
 }
 #[derive(Debug, Clone)]
 pub struct FinderResult {
@@ -493,10 +495,7 @@ impl App {
                 }
             }
             Action::Help => self.state.navigate(Page::Help),
-            Action::Yank => {
-                self.state.status =
-                    "yank unavailable: terminal clipboard integration is not configured".into()
-            }
+            Action::Yank => self.yank(),
             Action::Refresh => self.refresh_page(true),
             Action::First if self.state.page == Page::Advisor => {
                 self.state.scroll = 0;
@@ -1116,17 +1115,20 @@ impl App {
         let query = self.search.clone();
         let local_missions = self.missions.clone();
         let local_goals = self.goals.clone();
+        let storage = self.mining_storage.clone();
+        let character_id = self.state.character.active_id;
         if query.trim().is_empty() {
             self.finder_results = page_results();
             return;
         }
-        let Some(db) = self.universe.clone() else {
+        let db = self.universe.clone();
+        if db.is_none() && storage.is_none() {
             self.finder_results = page_results()
                 .into_iter()
                 .filter(|x| x.label.to_lowercase().contains(&query.to_lowercase()))
                 .collect();
             return;
-        };
+        }
         let tx = self.universe_tx.clone();
         tokio::spawn(async move {
             let mut out = page_results()
@@ -1156,7 +1158,73 @@ impl App {
                         page: None,
                     }),
             );
-            if let Ok(rows) = db.search(&query, 40).await {
+            if let Some(storage) = storage {
+                if let Ok(rows) = storage.navigation_bookmarks().await {
+                    out.extend(
+                        rows.into_iter()
+                            .filter(|(_, name)| name.to_lowercase().contains(&needle))
+                            .map(|(id, name)| FinderResult {
+                                label: name,
+                                detail: "bookmark".into(),
+                                entity: Some(EntityRef::System(id)),
+                                page: None,
+                            }),
+                    );
+                }
+                if let Ok(rows) = storage.trade_watchlist().await {
+                    out.extend(
+                        rows.into_iter()
+                            .filter(|(_, name)| name.to_lowercase().contains(&needle))
+                            .map(|(id, name)| FinderResult {
+                                label: name,
+                                detail: "market watchlist".into(),
+                                entity: Some(EntityRef::Item(id)),
+                                page: None,
+                            }),
+                    );
+                }
+                if let Ok(rows) = storage.fittings(character_id, false).await {
+                    out.extend(
+                        rows.into_iter()
+                            .filter(|row| row.fitting.name.to_lowercase().contains(&needle))
+                            .map(|row| FinderResult {
+                                label: row.fitting.name,
+                                detail: format!("fitting · {}", row.id),
+                                entity: Some(EntityRef::Fitting(row.id)),
+                                page: None,
+                            }),
+                    );
+                }
+                if let Some(character_id) = character_id {
+                    if let Ok(rows) = storage.operation_plans(character_id, false).await {
+                        out.extend(
+                            rows.into_iter()
+                                .filter(|row| row.name.to_lowercase().contains(&needle))
+                                .map(|row| FinderResult {
+                                    label: row.name,
+                                    detail: format!("operation plan · {}", row.id),
+                                    entity: Some(EntityRef::OperationPlan(row.id)),
+                                    page: None,
+                                }),
+                        );
+                    }
+                }
+                if let Ok(rows) = storage.ai_sessions(character_id, false).await {
+                    out.extend(
+                        rows.into_iter()
+                            .filter(|row| row.name.to_lowercase().contains(&needle))
+                            .map(|row| FinderResult {
+                                label: row.name,
+                                detail: format!("AI conversation · {}", row.id),
+                                entity: Some(EntityRef::AiSession(row.id)),
+                                page: None,
+                            }),
+                    );
+                }
+            }
+            if let Some(db) = db
+                && let Ok(rows) = db.search(&query, 40).await
+            {
                 out.extend(rows.into_iter().map(|x| {
                     let entity = match x.kind {
                         EntityKind::System => Some(EntityRef::System(x.id)),
@@ -1220,12 +1288,15 @@ impl App {
             EntityRef::SavedRoute(_) => self.state.navigate(Page::Navigation),
             EntityRef::Mission(_) => self.state.navigate(Page::Missions),
             EntityRef::Goal(_) => self.state.navigate(Page::Skills),
+            EntityRef::Fitting(_) => self.state.navigate(Page::Fittings),
+            EntityRef::OperationPlan(_) => self.state.navigate(Page::Operations),
+            EntityRef::AiSession(_) => self.state.navigate(Page::Advisor),
         }
     }
     pub fn context_actions(&self) -> Vec<(&'static str, &'static str)> {
         let mut a = vec![
             ("Ask advisor", "Attach visible bounded context"),
-            ("Copy identifier", "Clipboard integration unavailable"),
+            ("Copy identifier", "Wayland wl-copy; actionable fallback"),
         ];
         match self.state.context.selected_entity {
             Some(EntityRef::System(_)) => {
@@ -1240,6 +1311,13 @@ impl App {
             Some(EntityRef::Skill(_)) => a.insert(0, ("Inspect skill", "Open requirements")),
             Some(EntityRef::Mission(_)) => a.insert(0, ("Inspect mission", "Open objectives")),
             Some(EntityRef::Goal(_)) => a.insert(0, ("Inspect goal", "Open progression")),
+            Some(EntityRef::Fitting(_)) => a.insert(0, ("Inspect fitting", "Open fitting library")),
+            Some(EntityRef::OperationPlan(_)) => {
+                a.insert(0, ("Inspect plan", "Open operations workspace"))
+            }
+            Some(EntityRef::AiSession(_)) => {
+                a.insert(0, ("Open conversation", "Open advisor session"))
+            }
             _ => {}
         }
         a
@@ -1269,11 +1347,79 @@ impl App {
                     self.bookmark(eventually_core::command::BookmarkCommand::Add(name))
                 }
             }
-            "Copy identifier" => {
-                self.state.status = "clipboard integration is not configured".into()
-            }
+            "Copy identifier" => self.yank(),
             _ => self.state.status = format!("{name} selected"),
         }
+    }
+    fn yank(&mut self) {
+        let text = match self.state.page {
+            Page::Advisor => self
+                .messages
+                .iter()
+                .rev()
+                .find_map(|message| match message {
+                    ChatMessage::Assistant(text) => Some(text.clone()),
+                    _ => None,
+                }),
+            Page::Items => self.static_item.as_ref().map(|item| item.name.clone()),
+            Page::Market => (!self.trading_detail.is_empty()).then(|| self.trading_detail.clone()),
+            Page::Mining => (!self.mining_detail.is_empty()).then(|| self.mining_detail.clone()),
+            Page::Missions => self
+                .missions
+                .get(
+                    self.state
+                        .selected
+                        .min(self.missions.len().saturating_sub(1)),
+                )
+                .map(|mission| mission.briefing.clone()),
+            _ => self.state.public.selected_system.clone(),
+        };
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
+            self.state.status = "nothing copyable is selected".into();
+            return;
+        };
+        let tx = self.universe_tx.clone();
+        self.state.status = "copying with wl-copy…".into();
+        tokio::spawn(async move {
+            let result = async {
+                let mut child = tokio::process::Command::new("wl-copy")
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .kill_on_drop(true)
+                    .spawn()
+                    .map_err(|error| {
+                        if error.kind() == std::io::ErrorKind::NotFound {
+                            "wl-copy is not installed; install wl-clipboard or use terminal selection"
+                                .to_string()
+                        } else {
+                            format!("cannot start wl-copy: {error}")
+                        }
+                    })?;
+                let mut stdin = child
+                    .stdin
+                    .take()
+                    .ok_or_else(|| "wl-copy stdin unavailable".to_string())?;
+                stdin
+                    .write_all(text.as_bytes())
+                    .await
+                    .map_err(|error| format!("cannot write clipboard: {error}"))?;
+                stdin
+                    .shutdown()
+                    .await
+                    .map_err(|error| format!("cannot close clipboard input: {error}"))?;
+                let status = child
+                    .wait()
+                    .await
+                    .map_err(|error| format!("wl-copy failed: {error}"))?;
+                status
+                    .success()
+                    .then_some(())
+                    .ok_or_else(|| format!("wl-copy exited with {status}"))
+            }
+            .await;
+            let _ = tx.send(UniverseEvent::Clipboard(result)).await;
+        });
     }
     fn check_sde(&mut self) {
         let Some(manager) = self.sde_manager.clone() else {
@@ -2520,6 +2666,10 @@ impl App {
                     self.state.status = format!("{} finder results", self.finder_results.len());
                 }
                 UniverseEvent::Finder(_, _) => {}
+                UniverseEvent::Clipboard(Ok(())) => {
+                    self.state.status = "copied to Wayland clipboard".into()
+                }
+                UniverseEvent::Clipboard(Err(error)) => self.state.error = Some(error),
             }
         }
     }
@@ -4037,6 +4187,31 @@ mod tests {
         app.action(Action::GlobalFinder);
         assert!(app.finder_popup);
         assert!(app.finder_results.iter().any(|x| x.label == "Dashboard"));
+    }
+    #[tokio::test]
+    async fn global_finder_includes_persisted_user_objects_without_sde() {
+        let storage = eventually_storage::Storage::memory().await.unwrap();
+        storage
+            .add_navigation_bookmark(30000142, "Jita")
+            .await
+            .unwrap();
+        storage.add_trade_watch(34, "Tritanium").await.unwrap();
+        let mut app = test_app().with_mining_storage(storage);
+        app.search = "Jita".into();
+        app.global_search();
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            app.drain_universe();
+            if app.finder_results.iter().any(|x| x.label == "Jita") {
+                break;
+            }
+        }
+        let result = app
+            .finder_results
+            .iter()
+            .find(|x| x.label == "Jita")
+            .unwrap();
+        assert_eq!(result.entity, Some(EntityRef::System(30000142)));
     }
     #[test]
     fn advisor_retention_is_bounded() {

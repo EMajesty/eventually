@@ -12,12 +12,12 @@ is the maintainable machine-readable companion. The audit was started on
 | P0 | Weighted navigation applied `maximum_jumps` only after unconstrained search, rejecting a valid constrained route | Fixed in M015A by making jump count part of Dijkstra state; exhaustive-shaped regression covers a safer long path and valid short path. |
 | P0 | Basket candidates could reuse the same ESI order through overlapping location pairs | Fixed conservatively in M015A: candidates carry consumed order IDs and overlapping candidates are not combined. The basket remains a heuristic. |
 | P0 | Discovery estimated the capital cap from the best ask but did not re-check actual multi-level acquisition cost | Fixed in M015A by rejecting any evaluated breakpoint whose executed acquisition exceeds spendable capital; exhaustive regression covers the price-level boundary. |
-| P1 | MCP market discovery used only same-system routes while the TUI used the SDE graph | Scheduled for M015B shared-route parity. |
+| P1 | MCP market discovery used only same-system routes while the TUI used the SDE graph | Resolved in M015B: both use the deterministic installed-SDE graph with identical hard jump/high-security constraints and bounded evaluation. |
 | P1 | Private blueprint/job and several wallet/asset synchronization paths are typed but not complete ordinary TUI workflows | Alpha limitation; entry points must say partial until live sync and presentation are demonstrated. |
 | P1 | Editors for profiles, plans, avoidance/stops, and conversations are inconsistent or command-only | M015B prioritizes executable command/editor workflows; remaining gaps will be explicitly labeled. |
-| P2 | Finder lacks several persisted-object providers | Scheduled for M015B. |
+| P2 | Finder lacks several persisted-object providers | Resolved for bookmarks, watchlists, fittings, operation plans and AI sessions in M015B; separate industry-plan persistence remains partial. |
 | P2 | Background work has bounded tasks but no unified operation history/cancellation surface | Scheduled for M015B, with bounded completed history. |
-| P2 | Clipboard action was advertised but disabled | Scheduled for M015B with Wayland-first graceful fallback. |
+| P2 | Clipboard action was advertised but disabled | Resolved in M015B with direct, non-shell `wl-copy`, selected bounded content and actionable fallback. |
 | P3 | Advanced charts, Dogma effects, player-structure access, and exhaustive optimizers remain narrow | Acceptable alpha limitations when visibly labeled; no fabricated result is substituted. |
 
 No unresolved P0 is permitted at the end of M015A. Live ESI, EVE client,

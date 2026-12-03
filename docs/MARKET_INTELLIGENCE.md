@@ -50,4 +50,4 @@ Measured on 2026-12-02 with an AMD Ryzen 7 7800X3D (8 cores/16 threads),
 debug build and in-memory SQLite: 10,000-order import 236 ms; indexed query
 2,358 µs returning 100 rows. This is a diagnostic sample, not a latency SLA.
 
-Known limitations: authorized player-structure resolution is incomplete; basket optimization is heuristic; MCP route discovery is limited to already co-located systems while the TUI owns full local-graph route evaluation; regional history remains requested per selected item rather than stored as a generation; snapshot changes within one unchanged `Last-Modified` value cannot be proven absent.
+Known limitations: authorized player-structure resolution is incomplete; basket optimization is heuristic; MCP and TUI discovery use the installed static-stargate graph but do not model temporary connections; regional history remains requested per selected item rather than stored as a generation; snapshot changes within one unchanged `Last-Modified` value cannot be proven absent.

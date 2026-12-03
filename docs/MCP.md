@@ -32,8 +32,9 @@ M014 adds cached/local `market_coverage`, `market_quote`, `market_compare`,
 `market_discover`, `trade_scan`, `trade_basket`, `acquisition_quote`,
 `mining_rank`, and `manufacturing_candidates`. They read atomically activated
 snapshot generations and never refresh ESI or mutate orders from MCP. The
-isolated process currently evaluates co-located routes; full SDE route
-evaluation remains in the interactive application.
+isolated process loads the same installed SDE stargate graph and applies the
+same hard jump and high-security constraints as the interactive application.
+Route evaluation is bounded and never performs a live refresh.
 
 M011 adds `activity_candidates`, `operation_plan`, `operation_compare`, and
 `operation_explain` through the deterministic planner, plus private,

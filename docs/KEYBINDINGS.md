@@ -19,7 +19,7 @@ Mission/progression commands: `:mission new`, `:mission import <file>`, `:missio
 | / | Search mode |
 | n / N | Next / previous search match |
 | : | Command mode |
-| y | Yank (reports unavailable if no clipboard integration exists) |
+| y | Copy selected content with Wayland `wl-copy`; reports an install/terminal-selection fallback when unavailable |
 | r | Refresh (reports unavailable on static pages) |
 | ? | Context help |
 | Space | Leader popup |
