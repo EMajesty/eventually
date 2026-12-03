@@ -1652,13 +1652,11 @@ mod tests {
             vec![second]
         );
     }
-    #[tokio::test]
-    #[ignore = "diagnostic benchmark; run explicitly"]
-    async fn benchmark_market_snapshot_10k() {
+    async fn run_market_benchmark(order_count: i64) {
         use eventually_market::{Order, OrderRange, Side, SnapshotCoverage, SnapshotOrder};
         use eventually_mining::{CubicMetres, Isk};
         let db = Storage::memory().await.unwrap();
-        let rows = (0..10_000)
+        let rows = (0..order_count)
             .map(|id| SnapshotOrder {
                 region_id: 10,
                 type_id: 34 + (id % 100),
@@ -1696,11 +1694,45 @@ mod tests {
         let found = db.market_orders(&[10], &[34], 1000).await.unwrap();
         let query = start.elapsed();
         println!(
-            "market-benchmark orders=10000 import_ms={} query_us={} matches={}",
+            "market-benchmark orders={} import_ms={} query_us={} matches={}",
+            order_count,
             import.as_millis(),
             query.as_micros(),
             found.len()
         );
+    }
+    #[tokio::test]
+    #[ignore = "diagnostic benchmark; run explicitly"]
+    async fn benchmark_market_snapshot_10k() {
+        run_market_benchmark(10_000).await;
+    }
+    #[tokio::test]
+    #[ignore = "diagnostic benchmark; run explicitly"]
+    async fn benchmark_market_snapshot_100k() {
+        run_market_benchmark(100_000).await;
+    }
+    #[test]
+    fn release_fixture_is_synthetic_and_covers_degraded_data() {
+        let raw = include_str!("../../../fixtures/release/alpha.json");
+        let fixture: serde_json::Value = serde_json::from_str(raw).unwrap();
+        assert!(
+            fixture["provenance"]
+                .as_str()
+                .unwrap()
+                .contains("Synthetic")
+        );
+        assert_eq!(fixture["market"]["coverage"], "partial");
+        assert_eq!(fixture["market"]["stale"], true);
+        assert!(
+            !fixture["character"]["skills"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!fixture["fittings"].as_array().unwrap().is_empty());
+        assert!(!fixture["blueprints"].as_array().unwrap().is_empty());
+        assert!(!fixture["missions"].as_array().unwrap().is_empty());
+        assert!(!fixture["history"].as_array().unwrap().is_empty());
     }
     #[tokio::test]
     async fn activity_is_deduplicated_and_retained() {
