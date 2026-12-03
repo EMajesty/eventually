@@ -70,10 +70,12 @@ pub fn execute(quantity: u64, taking: Side, orders: &[Order], ctx: ExecutionCont
                 Side::Buy => match o.range {
                     OrderRange::Station => o.location_id == ctx.station_id,
                     OrderRange::System => o.system_id == Some(ctx.system_id),
-                    OrderRange::Jumps(n) => o
-                        .system_id
-                        .and_then(|id| ctx.distance.and_then(|f| f(id)))
-                        .is_some_and(|d| d <= n),
+                    OrderRange::Jumps(n) => {
+                        o.location_id == ctx.station_id
+                            || o.system_id
+                                .and_then(|id| ctx.distance.and_then(|f| f(id)))
+                                .is_some_and(|d| d <= n)
+                    }
                     OrderRange::Region => true,
                 },
             }
@@ -199,6 +201,11 @@ pub struct Candidate {
     pub cargo: CubicMetres,
     pub jumps: u16,
     pub complete: bool,
+    /// Underlying order quantities consumed by this candidate. Order IDs are
+    /// globally unique in ESI; basket selection uses these to prevent reusing
+    /// the same observed liquidity through overlapping opportunities.
+    #[serde(default)]
+    pub consumed_orders: Vec<(i64, u64)>,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct Constraints {
@@ -233,7 +240,9 @@ pub struct Basket {
     pub profit: Isk,
     pub heuristic: &'static str,
 }
-/// Greedy density heuristic. Candidates from different routes are never mixed and liquidity is consumed once.
+/// Greedy density heuristic. Candidates from different routes are never mixed.
+/// Overlapping candidates that consume an already selected order are skipped
+/// conservatively so observed liquidity is never counted twice.
 pub fn optimize_basket(
     candidates: &[Candidate],
     capital: Isk,
@@ -257,7 +266,14 @@ pub fn optimize_basket(
             });
             let (mut cash, mut space, mut profit) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
             let mut items = Vec::new();
+            let mut consumed_orders = BTreeSet::new();
             for c in cs {
+                if c.consumed_orders
+                    .iter()
+                    .any(|(order_id, _)| consumed_orders.contains(order_id))
+                {
+                    continue;
+                }
                 let per_cost = c.required_capital.0 / Decimal::from(c.quantity);
                 let per_vol = c.unit_volume.0;
                 let per_profit = c.net_profit.0 / Decimal::from(c.quantity);
@@ -276,6 +292,7 @@ pub fn optimize_basket(
                     space += per_vol * Decimal::from(q);
                     profit += per_profit * Decimal::from(q);
                     items.push((c.type_id, q));
+                    consumed_orders.extend(c.consumed_orders.iter().map(|(id, _)| *id));
                 }
             }
             (!items.is_empty()).then(|| Basket {
@@ -486,7 +503,10 @@ where
                 for quantity in breakpoints {
                     let acquisition = execute(quantity, Side::Sell, asks, buy_ctx);
                     let sale = execute(quantity, Side::Buy, bids, sale_ctx);
-                    if acquisition.filled != quantity || sale.filled != quantity {
+                    if acquisition.filled != quantity
+                        || sale.filled != quantity
+                        || acquisition.gross.0 > spendable
+                    {
                         continue;
                     }
                     let tax = sale.gross.0 * constraints.sales_tax.0 / Decimal::ONE_HUNDRED;

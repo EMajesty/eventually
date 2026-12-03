@@ -120,7 +120,21 @@ impl Graph {
         stops.push(destination);
         let mut ids = Vec::new();
         for pair in stops.windows(2) {
-            let segment = self.segment(pair[0], pair[1], constraints, strategy, intel, weights)?;
+            let used = ids.len().saturating_sub(1);
+            let remaining = usize::from(constraints.maximum_jumps).saturating_sub(used);
+            if remaining == 0 && pair[0] != pair[1] {
+                return Err(Error::Unreachable);
+            }
+            let mut segment_constraints = constraints.clone();
+            segment_constraints.maximum_jumps = u16::try_from(remaining).unwrap_or(u16::MAX);
+            let segment = self.segment(
+                pair[0],
+                pair[1],
+                &segment_constraints,
+                strategy,
+                intel,
+                weights,
+            )?;
             if ids.is_empty() {
                 ids.extend(segment);
             } else {
@@ -145,17 +159,21 @@ impl Graph {
         struct State {
             cost: f64,
             id: SystemId,
+            jumps: u16,
         }
         impl Eq for State {}
         impl PartialEq for State {
             fn eq(&self, o: &Self) -> bool {
-                self.id == o.id && self.cost.total_cmp(&o.cost) == Ordering::Equal
+                self.id == o.id
+                    && self.jumps == o.jumps
+                    && self.cost.total_cmp(&o.cost) == Ordering::Equal
             }
         }
         impl Ord for State {
             fn cmp(&self, o: &Self) -> Ordering {
                 o.cost
                     .total_cmp(&self.cost)
+                    .then_with(|| o.jumps.cmp(&self.jumps))
                     .then_with(|| o.id.cmp(&self.id))
             }
         }
@@ -167,14 +185,20 @@ impl Graph {
         let mut heap = BinaryHeap::from([State {
             cost: 0.,
             id: origin,
+            jumps: 0,
         }]);
-        let mut distance = HashMap::from([(origin, 0.)]);
+        let mut distance = HashMap::from([((origin, 0_u16), 0.)]);
         let mut previous = HashMap::new();
-        while let Some(State { cost, id }) = heap.pop() {
+        let mut destination_state = None;
+        while let Some(State { cost, id, jumps }) = heap.pop() {
             if id == destination {
+                destination_state = Some((id, jumps));
                 break;
             }
-            if cost > *distance.get(&id).unwrap_or(&f64::INFINITY) {
+            if cost > *distance.get(&(id, jumps)).unwrap_or(&f64::INFINITY) {
+                continue;
+            }
+            if jumps >= c.maximum_jumps {
                 continue;
             }
             for &next in self.edges.get(&id).map(Vec::as_slice).unwrap_or_default() {
@@ -192,30 +216,28 @@ impl Graph {
                     Strategy::ActivityAware => 1. + risk(system, intel.get(&next), weights).total,
                 };
                 let candidate = cost + step;
-                let old = *distance.get(&next).unwrap_or(&f64::INFINITY);
+                let next_state = (next, jumps + 1);
+                let old = *distance.get(&next_state).unwrap_or(&f64::INFINITY);
                 if candidate < old
                     || (candidate.total_cmp(&old) == Ordering::Equal
-                        && id < *previous.get(&next).unwrap_or(&i64::MAX))
+                        && (id, jumps)
+                            < *previous.get(&next_state).unwrap_or(&(i64::MAX, u16::MAX)))
                 {
-                    distance.insert(next, candidate);
-                    previous.insert(next, id);
+                    distance.insert(next_state, candidate);
+                    previous.insert(next_state, (id, jumps));
                     heap.push(State {
                         cost: candidate,
                         id: next,
+                        jumps: jumps + 1,
                     });
                 }
             }
         }
-        if !distance.contains_key(&destination) {
-            return Err(Error::Unreachable);
-        }
-        let mut path = vec![destination];
-        while *path.last().unwrap_or(&origin) != origin {
-            path.push(
-                *previous
-                    .get(path.last().unwrap())
-                    .ok_or(Error::Unreachable)?,
-            );
+        let mut state = destination_state.ok_or(Error::Unreachable)?;
+        let mut path = vec![state.0];
+        while state != (origin, 0) {
+            state = *previous.get(&state).ok_or(Error::Unreachable)?;
+            path.push(state.0);
         }
         path.reverse();
         Ok(path)
@@ -697,6 +719,53 @@ mod tests {
             )
             .unwrap();
         assert_eq!(r.systems, vec![1, 3, 4]);
+    }
+    #[test]
+    fn weighted_route_finds_best_path_within_hard_jump_limit() {
+        let systems = (1..=5).map(|id| System {
+            id,
+            name: id.to_string(),
+            constellation_id: 1,
+            region_id: 1,
+            security: 0.9,
+            npc_stations: 0,
+        });
+        let graph = Graph::new(
+            systems,
+            [
+                Connection { from: 1, to: 2 },
+                Connection { from: 2, to: 5 },
+                Connection { from: 1, to: 3 },
+                Connection { from: 3, to: 4 },
+                Connection { from: 4, to: 5 },
+            ],
+        )
+        .unwrap();
+        let mut intel = HashMap::new();
+        intel.insert(
+            2,
+            Observation {
+                ship_kills: 100,
+                ..Default::default()
+            },
+        );
+        for id in [1, 3, 4, 5] {
+            intel.insert(id, Observation::default());
+        }
+        let route = graph
+            .route(
+                1,
+                5,
+                &Constraints {
+                    maximum_jumps: 2,
+                    ..Default::default()
+                },
+                Strategy::ActivityAware,
+                &intel,
+                RiskWeights::default(),
+            )
+            .unwrap();
+        assert_eq!(route.systems, vec![1, 2, 5]);
     }
     #[test]
     fn exact_multistop_finds_short_order() {

@@ -102,9 +102,14 @@ impl CredentialStore for FileCredentialStore {
                 .file_name()
                 .to_string_lossy()
                 .starts_with("character-")
-                && let Ok(bytes) = tokio::fs::read(entry.path()).await
-                && let Ok(value) = serde_json::from_slice(&bytes)
             {
+                let bytes = tokio::fs::read(entry.path()).await.map_err(storage)?;
+                let value = serde_json::from_slice(&bytes).map_err(|error| {
+                    AuthError::Storage(format!(
+                        "invalid credential record {}: {error}",
+                        entry.file_name().to_string_lossy()
+                    ))
+                })?;
                 out.push(value);
             }
         }
@@ -212,5 +217,41 @@ mod tests {
         );
         store.remove(7).await.unwrap();
         assert!(store.load(8).await.unwrap().is_some());
+    }
+    #[tokio::test]
+    async fn corrupt_credential_is_reported_instead_of_silently_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileCredentialStore::new(dir.path()).await.unwrap();
+        tokio::fs::write(dir.path().join("character-7.json"), b"not json")
+            .await
+            .unwrap();
+        let error = store.list().await.unwrap_err().to_string();
+        assert!(error.contains("invalid credential record character-7.json"));
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn credential_paths_retain_restrictive_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileCredentialStore::new(dir.path()).await.unwrap();
+        store.save(&credential()).await.unwrap();
+        assert_eq!(
+            tokio::fs::metadata(dir.path())
+                .await
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(
+            tokio::fs::metadata(dir.path().join("character-7.json"))
+                .await
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
     }
 }

@@ -43,6 +43,12 @@ fn minimum_access_and_location_are_conservative() {
     assert_eq!(execute(5, Side::Buy, &[x], ctx()).filled, 0);
 }
 #[test]
+fn ranged_buy_order_accepts_a_sale_at_its_own_station_without_distance_lookup() {
+    let mut x = order(1, Side::Buy, 10., 5);
+    x.range = OrderRange::Jumps(3);
+    assert_eq!(execute(5, Side::Buy, &[x], ctx()).filled, 5);
+}
+#[test]
 fn sell_order_range_never_allows_remote_purchase() {
     let mut x = order(1, Side::Sell, 10., 5);
     x.location_id = 999;
@@ -85,6 +91,7 @@ fn candidate(id: i64, route: &str, profit: f64, cost: f64, volume: f64) -> Candi
         cargo: CubicMetres(decimal(volume)),
         jumps: 2,
         complete: true,
+        consumed_orders: vec![],
     }
 }
 #[test]
@@ -108,6 +115,22 @@ fn constraints_and_route_compatible_basket() {
         },
     );
     assert_eq!(f.len(), 1);
+}
+#[test]
+fn basket_never_reuses_shared_order_liquidity() {
+    let mut first = candidate(1, "same", 20., 10., 1.);
+    first.consumed_orders = vec![(99, 1)];
+    let mut overlapping = candidate(2, "same", 19., 10., 1.);
+    overlapping.consumed_orders = vec![(99, 1)];
+    let independent = candidate(3, "same", 5., 10., 1.);
+    let basket = optimize_basket(
+        &[first, overlapping, independent],
+        Isk(decimal(30)),
+        CubicMetres(decimal(3)),
+    )
+    .unwrap();
+    assert_eq!(basket.items, vec![(1, 1), (3, 1)]);
+    assert_eq!(basket.profit.0, decimal(25));
 }
 #[test]
 fn history_handles_sparse_and_median() {
@@ -238,6 +261,68 @@ fn cross_region_discovery_optimizes_at_depth_breakpoints() {
     assert_eq!(result[0].net_profit.0, decimal(52));
     assert_eq!(result[0].acquisition_region_id, 10);
     assert_eq!(result[0].sale_region_id, 20);
+}
+#[test]
+fn discovery_matches_exhaustive_quantities_with_minimums_fees_and_fixed_haul() {
+    let mut orders = vec![
+        snapshot_order(1, 10, 34, 100, Side::Sell, 7., 3),
+        snapshot_order(2, 10, 34, 100, Side::Sell, 11., 6),
+        snapshot_order(3, 20, 34, 200, Side::Buy, 18., 4),
+        snapshot_order(4, 20, 34, 200, Side::Buy, 13., 7),
+    ];
+    orders[1].order.minimum = 4;
+    orders[3].order.minimum = 3;
+    let route = RouteMetric {
+        jumps: 2,
+        seconds: 120,
+        allowed: true,
+    };
+    let constraints = DiscoveryConstraints {
+        capital: Isk(decimal(70)),
+        reserve: Isk(decimal(10)),
+        cargo: CubicMetres(decimal(8)),
+        sales_tax: Percent(decimal(5)),
+        hauling_per_jump: Isk(decimal(2)),
+        minimum_profit: Isk(decimal(0)),
+        max_candidates: 10,
+        require_complete: true,
+    };
+    let result = discover(
+        &orders,
+        &[coverage(10), coverage(20)],
+        &constraints,
+        |_, _| Some(route),
+    );
+    let asks: Vec<_> = orders
+        .iter()
+        .filter(|x| x.order.side == Side::Sell)
+        .map(|x| x.order.clone())
+        .collect();
+    let bids: Vec<_> = orders
+        .iter()
+        .filter(|x| x.order.side == Side::Buy)
+        .map(|x| x.order.clone())
+        .collect();
+    let mut exhaustive = None;
+    for quantity in 1..=8 {
+        let buy = execute(quantity, Side::Sell, &asks, context_for(&asks, 100));
+        let sell = execute(quantity, Side::Buy, &bids, context_for(&bids, 200));
+        if buy.filled != quantity
+            || sell.filled != quantity
+            || buy.gross.0 > constraints.capital.0 - constraints.reserve.0
+        {
+            continue;
+        }
+        let profit = sell.gross.0
+            - buy.gross.0
+            - sell.gross.0 * constraints.sales_tax.0 / Decimal::ONE_HUNDRED
+            - constraints.hauling_per_jump.0 * Decimal::from(route.jumps);
+        if profit >= Decimal::ZERO && exhaustive.is_none_or(|(_, old_profit)| profit > old_profit) {
+            exhaustive = Some((quantity, profit));
+        }
+    }
+    let expected = exhaustive.unwrap();
+    assert_eq!((result[0].quantity, result[0].net_profit.0), expected);
 }
 #[test]
 fn discovery_rejects_hard_route_and_partial_coverage() {

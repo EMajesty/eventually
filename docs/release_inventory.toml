@@ -1,0 +1,69 @@
+schema_version = 1
+audited_from_commit = "a52df217dd4747669651620a2b27b68d9a2c2999"
+updated = "2026-12-03"
+
+[[feature]]
+id = "navigation.constrained_weighted_route"
+entry_points = [":route", "route_calculate", "navigation workspace"]
+service = "eventually_navigation::Graph::route"
+required_data = ["installed SDE"]
+authorization = "none"
+coverage = ["weighted_route_finds_best_path_within_hard_jump_limit", "avoidance_and_jump_limit_are_hard"]
+live_validation = "not_required"
+status = "implemented"
+limitations = ["static stargates only"]
+
+[[feature]]
+id = "market.discovery"
+entry_points = [":trade discover", "market workspace", "market_discover"]
+service = "eventually_market::discover"
+required_data = ["active complete market snapshots", "SDE graph for routed callers"]
+authorization = "public"
+coverage = ["discovery_matches_exhaustive_quantities_with_minimums_fees_and_fixed_haul", "cross_region_discovery_optimizes_at_depth_breakpoints"]
+live_validation = "pending_owner"
+status = "experimental"
+limitations = ["orders may change", "player structures excluded when access is unresolved"]
+
+[[feature]]
+id = "market.basket"
+entry_points = [":trade basket", "trade_basket"]
+service = "eventually_market::optimize_basket"
+required_data = ["discovered opportunities"]
+authorization = "public"
+coverage = ["basket_never_reuses_shared_order_liquidity", "heuristic_matches_exhaustive_small_reference_case"]
+live_validation = "pending_owner"
+status = "experimental"
+limitations = ["greedy heuristic", "overlapping order liquidity is conservatively skipped"]
+
+[[feature]]
+id = "auth.credentials"
+entry_points = [":login", ":characters", ":auth status"]
+service = "eventually_auth::FileCredentialStore"
+required_data = ["OAuth client ID", "registered callback"]
+authorization = "explicit_scopes"
+coverage = ["credential_paths_retain_restrictive_permissions", "corrupt_credential_is_reported_instead_of_silently_ignored"]
+live_validation = "previously_owner_verified"
+status = "implemented"
+limitations = ["secure-file fallback; no system keyring backend"]
+
+[[feature]]
+id = "mcp.read_only"
+entry_points = ["eventually mcp serve", "eventually mcp tools"]
+service = "eventually_mcp::ToolServer"
+required_data = ["local databases"]
+authorization = "capability_and_character_bound"
+coverage = ["registry_never_contains_writes", "private_tools_are_not_discoverable_or_callable", "call_budget_is_enforced"]
+live_validation = "pending_owner_codex"
+status = "experimental"
+limitations = ["cached/local by default", "no mutation tools"]
+
+[[feature]]
+id = "persistence.sqlite"
+entry_points = ["all persistent workflows"]
+service = "eventually_storage::Storage"
+required_data = ["XDG state directory"]
+authorization = "character_partitioned_where_private"
+coverage = ["persistence", "atomic snapshot replacement", "character isolation"]
+live_validation = "not_required"
+status = "implemented"
+limitations = ["manual backup/recovery for corrupt databases"]

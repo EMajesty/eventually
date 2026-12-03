@@ -748,6 +748,13 @@ impl ToolServer {
                     cargo: x.cargo,
                     jumps: x.route.jumps,
                     complete: x.complete,
+                    consumed_orders: x
+                        .acquisition
+                        .consumed
+                        .iter()
+                        .chain(&x.sale.consumed)
+                        .copied()
+                        .collect(),
                 })
                 .collect();
             return Ok(env(
