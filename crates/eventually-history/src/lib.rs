@@ -324,4 +324,27 @@ mod tests {
         };
         assert_eq!(session.recorded_seconds(999), 70);
     }
+
+    #[test]
+    fn active_pause_is_not_counted_for_open_session() {
+        let session = ActivitySession {
+            id: 1,
+            character_id: 7,
+            kind: ActivityKind::Mining,
+            label: "ore".into(),
+            started_at: 100,
+            ended_at: None,
+            paused_at: Some(180),
+            paused_seconds: 30,
+            state: SessionState::Paused,
+            start_system_id: None,
+            end_system_id: None,
+            start_wallet: None,
+            end_wallet: None,
+            attributed_revenue: None,
+            attributed_cost: None,
+            notes: String::new(),
+        };
+        assert_eq!(session.recorded_seconds(250), 50);
+    }
 }
