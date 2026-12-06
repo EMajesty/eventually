@@ -1,6 +1,6 @@
 schema_version = 1
-audited_from_commit = "a52df217dd4747669651620a2b27b68d9a2c2999"
-updated = "2026-12-03"
+audited_from_commit = "48552f02d4f4ca2592d3079b8d41e133c03748c1"
+updated = "2026-12-05"
 
 [[feature]]
 id = "navigation.constrained_weighted_route"

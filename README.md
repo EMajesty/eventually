@@ -1,4 +1,10 @@
-# EVENTUALLY
+# EVENTUALLY — v0.1.0-alpha
+
+EVENTUALLY is ready for owner-led alpha acceptance testing. Start with the
+[quickstart](docs/QUICKSTART.md), use the [manual acceptance matrix](docs/MANUAL_ACCEPTANCE.md)
+for live integrations, and check [known limitations](docs/IMPLEMENTATION_STATUS.md)
+before treating a workflow as production-ready. This is advisory software: it
+does not automate gameplay, inspect the EVE client, or place market orders.
 
 M014 adds explicit indexed regional market snapshots, multi-item discovery,
 quantity-aware cross-location arbitrage, shared acquisition quotes, and cached
@@ -25,7 +31,7 @@ gameplay or inspects the game client.
 See [docs/NAVIGATION.md](docs/NAVIGATION.md) for algorithms, risk limitations,
 waypoint authorization, and commands.
 
-Start with the [workflow-oriented user guide](docs/USER_GUIDE.md). The
+Start with the [quickstart](docs/QUICKSTART.md) or the [workflow-oriented user guide](docs/USER_GUIDE.md). The
 [implementation status audit](docs/IMPLEMENTATION_STATUS.md) distinguishes
 working, partial, experimental, unverified and planned behavior.
 
@@ -130,5 +136,6 @@ See [architecture](docs/ARCHITECTURE.md), [keybindings](docs/KEYBINDINGS.md),
 Public API and freshness behavior is documented in [ESI](docs/ESI.md).
 SSO registration and credential handling are documented in [AUTH](docs/AUTH.md).
 Static data handling is documented in [SDE](docs/SDE.md).
+Troubleshooting and recovery guidance is in [TROUBLESHOOTING](docs/TROUBLESHOOTING.md).
 
 Licensed under MIT.

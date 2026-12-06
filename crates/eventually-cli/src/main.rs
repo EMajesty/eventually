@@ -237,6 +237,47 @@ async fn doctor(config: &Config, scope: Option<&str>) -> Result<()> {
             },
             tools.len()
         );
+        if config.mcp.enabled {
+            let executable = config
+                .mcp
+                .executable
+                .clone()
+                .or_else(|| std::env::current_exe().ok())
+                .unwrap_or_else(|| "eventually".into());
+            match tokio::process::Command::new(&executable)
+                .arg("mcp")
+                .arg("tools")
+                .output()
+                .await
+            {
+                Ok(output) if output.status.success() => println!(
+                    "[ready] MCP executable: {} · {} tool(s) discoverable",
+                    executable.display(),
+                    String::from_utf8_lossy(&output.stdout).lines().count()
+                ),
+                Ok(output) => println!(
+                    "[blocked] MCP executable: {} returned {}; run `eventually mcp tools` to diagnose",
+                    executable.display(),
+                    output.status
+                ),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => println!(
+                    "[blocked] MCP executable: '{}' was not found; set mcp.executable to the installed eventually binary",
+                    executable.display()
+                ),
+                Err(error) => println!(
+                    "[blocked] MCP executable check failed for {}: {error}",
+                    executable.display()
+                ),
+            }
+        } else {
+            println!("[optional] MCP: set mcp.enabled = true to attach it to Codex");
+        }
+        if !config.mcp.private_capabilities.is_empty() {
+            println!(
+                "[configured] MCP private groups: {} · an active authorized character is required",
+                config.mcp.private_capabilities.join(", ")
+            );
+        }
     }
     if selected("ai") {
         let result = tokio::process::Command::new(&config.ai.codex_executable)
@@ -274,7 +315,11 @@ async fn doctor(config: &Config, scope: Option<&str>) -> Result<()> {
                 config.auth.redirect_uri
             )
         } else {
-            println!("[configured] Auth: client ID present; use :login to authorize a character")
+            let credentials = FileCredentialStore::new(Config::credentials_dir()?).await?;
+            let count = credentials.list().await?.len();
+            println!(
+                "[configured] Auth: client ID present · {count} stored character(s); use :login to authorize a character"
+            )
         };
         println!(
             "[{}] Waypoint: {}",

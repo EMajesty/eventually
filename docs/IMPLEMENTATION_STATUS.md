@@ -1,5 +1,9 @@
 # Implementation status audit
 
+Release target: `v0.1.0-alpha` · acceptance baseline: `48552f0` · audited
+2026-12-05. Live checks below remain owner-required; fixture and loopback tests
+do not upgrade a live integration to passed.
+
 ## M014 market intelligence
 
 | Area | Status | Evidence / limitation |
@@ -66,8 +70,8 @@ The presence of a command enum, domain type, or panel is not considered completi
 
 | Area | Status | Evidence and limitations |
 |---|---|---|
-| Codex advisor and mock backend | Partial | Real Codex is default, mock is explicit, JSONL parsing/cancellation/timeout covered. Persistent session schema and verified thread-resume invocation exist; full session-management TUI remains incomplete. Markdown is intentionally narrow. |
-| Local MCP tools | Experimental | Stdio initialization/discovery/calls, schemas, budgets, deterministic engines, and cached M014 market discovery/acquisition tools work. MCP live market refresh remains intentionally unavailable; real Codex MCP use is opt-in. |
+| Codex advisor and mock backend | Partial | Real Codex is default, mock is explicit, JSONL parsing/cancellation/timeout covered. Persistent session schema and resume-capable backend invocation exist, but the current `:ai resume` command stops at the session-picker message; full session-management TUI remains incomplete. Markdown is intentionally narrow. |
+| Local MCP tools | Experimental | Stdio initialization/discovery/calls, schemas, budgets, deterministic engines, and cached M014 market discovery/acquisition tools work. MCP live market refresh remains intentionally unavailable; real Codex MCP use is opt-in and owner verification is pending. |
 | Historical analytics and captain's log | Partial | Character-partitioned deduplicated observations, conservative derived events, manual notes, restart-safe activity sessions, adaptive history page, headless reads, and bounded history MCP tools work. Detailed journal classification, asset/cost-basis accounting, interactive charts, and rich note editing remain incomplete. |
 | Operations planner | Experimental | Pure typed constraints, explicit feasibility, missing-value-aware scoring, Pareto marking, bounded sequencing, character-isolated saved-plan storage, adaptive workspace, headless analysis, and read-only MCP services work. Mining plans and supplied executable trades can be adapted without duplicating their math; automatic candidate assembly from every TUI workspace, full trade discovery, rich saved-plan management UI, and historically calibrated exploration income remain partial. |
 | Public ESI cache/scheduler | Partial | Persistent cache, stale fallback, conditional validation, retries, pagination helpers and deduplication exist. Endpoint-group rate budgeting and a general priority queue are not complete. |
