@@ -10,7 +10,7 @@
         let pkgs = nixpkgs.legacyPackages.${system}; in {
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "eventually";
-            version = "0.1.0";
+            version = "0.1.0-alpha";
             src = self;
             cargoLock.lockFile = ./Cargo.lock;
             nativeBuildInputs = [ pkgs.pkg-config ];

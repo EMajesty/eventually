@@ -845,7 +845,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-ai"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "async-trait",
  "eventually-core",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-auth"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "async-trait",
  "jsonwebtoken",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-cli"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "anyhow",
  "clap",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-core"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "crossterm",
  "directories",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-esi"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "eventually-storage",
  "httpdate",
@@ -938,7 +938,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-fitting"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "rust_decimal",
  "serde",
@@ -947,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-history"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "rust_decimal",
  "serde",
@@ -956,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-industry"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "rust_decimal",
  "serde",
@@ -965,7 +965,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-market"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "eventually-mining",
  "rust_decimal",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-mcp"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "eventually-fitting",
  "eventually-history",
@@ -997,7 +997,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-mining"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "eventually-universe",
  "rust_decimal",
@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-navigation"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1015,7 +1015,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-planner"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "rust_decimal",
  "serde",
@@ -1024,7 +1024,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-progression"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1032,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-storage"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "eventually-fitting",
  "eventually-history",
@@ -1051,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-tui"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "crossterm",
  "eventually-ai",
@@ -1077,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "eventually-universe"
-version = "0.1.0"
+version = "0.1.0-alpha"
 dependencies = [
  "async-compression",
  "futures",

@@ -3,7 +3,8 @@
 This inventory records demonstrated entry points rather than counting a type,
 schema, or command parser as a completed feature. `docs/release_inventory.toml`
 is the maintainable machine-readable companion. The audit was started on
-2026-12-03 against commit `a52df21` and is updated as M015 closes findings.
+2026-12-03 against commit `a52df21` and updated for M015 through baseline
+commit `48552f0` on 2026-12-05.
 
 ## Severity summary
 
