@@ -3,7 +3,7 @@
 M014 is the final major analytical expansion before release hardening. It adds
 shared indexed market snapshots, bounded cross-location discovery, acquisition
 quotes, and actual cached market MCP services. Release work should focus on
-live validation, UX completion, migration robustness, and packaging.
+live validation, advisor UX completion, migration robustness, and packaging.
 
 M013 adds bounded ordinary manufacturing. Advanced industry activities,
 exhaustive optimization, and full private-sync editing remain future work.
@@ -37,6 +37,8 @@ Full Dogma simulation and a richer interactive editor remain future work.
 - M012: ship fitting intelligence and bounded simulation.
 - M013: ordinary industry and manufacturing intelligence.
 - M014: shared market snapshots, discovery, arbitrage, and acquisition service (current).
+- M016: advisor session selection/resume, character-safe transcript restoration,
+  backend-thread continuity checks, and explicit local-only fallback reporting.
 
-M001 through M011 are implemented to the coverage recorded in IMPLEMENTATION_STATUS.md. Later milestones must preserve the advisory-only
+M001 through M011 are implemented to the coverage recorded in IMPLEMENTATION_STATUS.md. M016 is partial pending owner-only live Codex/MCP verification and fuller session management. Later milestones must preserve the advisory-only
 boundary and must not automate gameplay or inspect client memory.

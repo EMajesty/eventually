@@ -3,8 +3,8 @@
 This inventory records demonstrated entry points rather than counting a type,
 schema, or command parser as a completed feature. `docs/release_inventory.toml`
 is the maintainable machine-readable companion. The audit was started on
-2026-12-03 against commit `a52df21` and updated for M015 through baseline
-commit `48552f0` on 2026-12-05.
+2026-12-03 against commit `a52df21` and updated for M016 through the current
+worktree. No release or tag is published by this milestone.
 
 ## Severity summary
 
@@ -20,6 +20,7 @@ commit `48552f0` on 2026-12-05.
 | P2 | Background work has bounded tasks but no unified operation history/cancellation surface | Scheduled for M015B, with bounded completed history. |
 | P2 | Clipboard action was advertised but disabled | Resolved in M015B with direct, non-shell `wl-copy`, selected bounded content and actionable fallback. |
 | P3 | Advanced charts, Dogma effects, player-structure access, and exhaustive optimizers remain narrow | Acceptable alpha limitations when visibly labeled; no fabricated result is substituted. |
+| P1 | `:ai resume <name>` stopped at a session-picker message | Resolved in M016 for persisted records: exact active-character selection, bounded transcript restoration, and native Codex thread resume are implemented. Local-only records, missing/ambiguous names, backend failure, cancellation, and live capability revocation remain explicit acceptance cases; owner-only live verification is pending. |
 
 No unresolved P0 is permitted at the end of M015A. Live ESI, EVE client,
 SSO, waypoint, and real Codex checks remain owner-required and are never marked

@@ -1,6 +1,17 @@
 schema_version = 1
 audited_from_commit = "48552f02d4f4ca2592d3079b8d41e133c03748c1"
-updated = "2026-12-05"
+updated = "2026-12-07"
+
+[[feature]]
+id = "advisor.session_resume"
+entry_points = [":ai sessions", ":ai resume <name>", "advisor finder"]
+service = "eventually-tui::App + eventually_storage::Storage + eventually_ai::CodexBackend"
+required_data = ["persisted AI session", "active character partition", "Codex thread for native resume"]
+authorization = "current_capability_and_character_bound"
+coverage = ["exact_name_selection", "ambiguity_rejected", "bounded_transcript_restore", "codex_thread_resume", "cross_character_isolation"]
+live_validation = "pending_owner_codex"
+status = "partial"
+limitations = ["local-only transcripts cannot provide native Codex continuity", "rename/archive/delete UI remains incomplete", "backend deletion is reported only when resume is attempted"]
 
 [[feature]]
 id = "navigation.constrained_weighted_route"

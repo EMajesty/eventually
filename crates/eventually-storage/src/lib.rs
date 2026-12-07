@@ -547,7 +547,7 @@ impl Storage {
         character_id: Option<i64>,
         include_archived: bool,
     ) -> Result<Vec<AiSession>, StorageError> {
-        let rows=sqlx::query("SELECT id,name,codex_thread_id,character_id,created_at,last_activity_at,capabilities_json,input_tokens,output_tokens,state,last_error FROM ai_sessions WHERE (character_id IS NULL OR character_id IS ?) AND (state!='archived' OR ?) ORDER BY last_activity_at DESC").bind(character_id).bind(include_archived).fetch_all(&self.pool).await?;
+        let rows=sqlx::query("SELECT id,name,codex_thread_id,character_id,created_at,last_activity_at,capabilities_json,input_tokens,output_tokens,state,last_error FROM ai_sessions WHERE character_id IS ? AND (state!='archived' OR ?) ORDER BY last_activity_at DESC").bind(character_id).bind(include_archived).fetch_all(&self.pool).await?;
         Ok(rows
             .into_iter()
             .map(|r| AiSession {
@@ -630,29 +630,59 @@ impl Storage {
         name: &str,
         character_id: Option<i64>,
     ) -> Result<bool, StorageError> {
-        Ok(sqlx::query("UPDATE ai_sessions SET name=? WHERE id=? AND (character_id IS NULL OR character_id IS ?)").bind(name).bind(id).bind(character_id).execute(&self.pool).await?.rows_affected()!=0)
+        Ok(
+            sqlx::query("UPDATE ai_sessions SET name=? WHERE id=? AND character_id IS ?")
+                .bind(name)
+                .bind(id)
+                .bind(character_id)
+                .execute(&self.pool)
+                .await?
+                .rows_affected()
+                != 0,
+        )
     }
     pub async fn archive_ai_session(
         &self,
         id: i64,
         character_id: Option<i64>,
     ) -> Result<bool, StorageError> {
-        Ok(sqlx::query("UPDATE ai_sessions SET state='archived' WHERE id=? AND (character_id IS NULL OR character_id IS ?)").bind(id).bind(character_id).execute(&self.pool).await?.rows_affected()!=0)
+        Ok(
+            sqlx::query("UPDATE ai_sessions SET state='archived' WHERE id=? AND character_id IS ?")
+                .bind(id)
+                .bind(character_id)
+                .execute(&self.pool)
+                .await?
+                .rows_affected()
+                != 0,
+        )
     }
     pub async fn delete_ai_session(
         &self,
         id: i64,
         character_id: Option<i64>,
     ) -> Result<bool, StorageError> {
-        Ok(sqlx::query(
-            "DELETE FROM ai_sessions WHERE id=? AND (character_id IS NULL OR character_id IS ?)",
+        Ok(
+            sqlx::query("DELETE FROM ai_sessions WHERE id=? AND character_id IS ?")
+                .bind(id)
+                .bind(character_id)
+                .execute(&self.pool)
+                .await?
+                .rows_affected()
+                != 0,
         )
-        .bind(id)
-        .bind(character_id)
-        .execute(&self.pool)
-        .await?
-        .rows_affected()
-            != 0)
+    }
+    pub async fn update_ai_error(
+        &self,
+        session_id: i64,
+        error: Option<&str>,
+    ) -> Result<(), StorageError> {
+        sqlx::query("UPDATE ai_sessions SET last_error=?,last_activity_at=? WHERE id=?")
+            .bind(error)
+            .bind(unix_now())
+            .bind(session_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
     pub async fn create_mission(&self, mission: &MissionRecord) -> Result<i64, StorageError> {
         let mut tx = self.pool.begin().await?;
@@ -1454,6 +1484,31 @@ mod tests {
         assert!(!db.rename_ai_session(id, "leak", Some(8)).await.unwrap());
         assert!(db.archive_ai_session(id, Some(7)).await.unwrap());
         assert!(db.ai_sessions(Some(7), false).await.unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn ai_session_transcript_survives_restart_without_cross_character_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("advisor.db");
+        let id = {
+            let db = Storage::open(&path).await.unwrap();
+            let id = db
+                .create_ai_session("resume me", Some(7), "[\"private_wallet\"]")
+                .await
+                .unwrap();
+            db.append_ai_message(id, "user", "remember this")
+                .await
+                .unwrap();
+            db.update_ai_thread(id, "codex-thread-7").await.unwrap();
+            id
+        };
+        let db = Storage::open(&path).await.unwrap();
+        let sessions = db.ai_sessions(Some(7), false).await.unwrap();
+        assert_eq!(sessions[0].id, id);
+        assert_eq!(
+            db.ai_messages(id).await.unwrap()[0].content,
+            "remember this"
+        );
+        assert!(db.ai_sessions(Some(8), false).await.unwrap().is_empty());
     }
     #[tokio::test]
     async fn history_deduplicates_derives_and_isolates() {
