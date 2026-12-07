@@ -27,5 +27,5 @@ it does not automate gameplay, inspect the EVE client, or place market orders.
 - Player-structure markets, complete wallet/assets presentation, advanced Dogma
   simulation, and advanced mining mechanics are partial or unsupported.
 - Basket selection and cross-activity planning are bounded heuristics.
-- The persisted conversation index is available, but `:ai resume` still needs
-  the advisor session-picker workflow before a selected thread is resumed.
+- Advisor session selection now resumes persisted Codex threads by exact name,
+  restores bounded local history, and reports local-only continuity explicitly.

@@ -21,6 +21,14 @@ pub enum ToolState {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AiEvent {
+    /// Application-side persistence handshake; this is never emitted by Codex JSONL.
+    SessionReady {
+        session_id: i64,
+        name: String,
+        resumed: bool,
+        history: Vec<(String, String)>,
+        prompt: String,
+    },
     ThreadStarted {
         thread_id: String,
     },

@@ -86,10 +86,15 @@ group only after character authorization; verify the tool is unavailable both
 before authorization and for a different active character. Never treat a tool
 list alone as proof of private access.
 
-Create an advisor session with `:ask`, quit, restart, and use the finder to
-locate the persisted session. Expected: the record survives restart. The
-alpha’s `:ai resume <name>` path still stops at the session-picker message, so
-conversation resumption is an explicit known limitation, not a passed check.
+Create an advisor session with `:ask`, quit, restart, and use the finder or
+`:ai sessions` to locate the persisted session. Run `:ai resume <name>`.
+Expected: the exact session is selected for the active character, its local
+transcript is restored, and Codex receives `exec resume <stored-thread>` when
+the backend thread is available. A missing/ambiguous name, deleted backend
+thread, unavailable backend, cancellation, or capability revocation must leave
+the stored transcript intact and must not claim continuity. Stored capability
+metadata must not restore authorization; verify a revoked private capability
+is absent on the resumed turn. Live owner-only verification remains pending.
 
 Resize the terminal below 32×20, then back above 100×20 while an operation is
 running. Expected: the TooSmall view is safe, and state, scroll, history, and

@@ -338,4 +338,36 @@ mod tests {
             Err(AiError::ExecutableNotFound(_))
         ));
     }
+
+    #[tokio::test]
+    async fn resume_uses_backend_thread_identity() {
+        let (d, p) = fake(
+            "printf '%s' \"$*\" > ARGS_FILE; printf '%s\\n' '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":1,\"reasoning_output_tokens\":0}}'",
+        );
+        let args_file = d.path().join("args");
+        let script = fs::read_to_string(&p)
+            .unwrap()
+            .replace("ARGS_FILE", args_file.to_string_lossy().as_ref());
+        fs::write(&p, script).unwrap();
+        let (tx, _events) = mpsc::channel(8);
+        let (_cancel, rx) = watch::channel(false);
+        CodexBackend::new(CodexOptions {
+            executable: p,
+            ..Default::default()
+        })
+        .run(
+            AiRequest {
+                prompt: "continue".into(),
+                policy: crate::PromptPolicy::Chat,
+                resume_thread: Some("thread-7".into()),
+            },
+            tx,
+            rx,
+        )
+        .await
+        .unwrap();
+        let args = fs::read_to_string(args_file).unwrap();
+        assert!(args.contains("resume"));
+        assert!(args.contains("thread-7"));
+    }
 }

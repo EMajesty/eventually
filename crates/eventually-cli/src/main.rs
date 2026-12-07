@@ -147,6 +147,7 @@ async fn main() -> Result<()> {
     let mut input = InputEngine::new(config.leader_char());
     apply_bindings(&mut input, &config)?;
     let mut app = App::new(state.clone(), input, backend).with_theme(&config.theme);
+    app = app.with_mining_storage(Storage::open(&Config::database_path()?).await?);
     if !cli.demo
         && let Some(client_id) = config.auth.client_id.clone()
     {
@@ -206,7 +207,6 @@ async fn main() -> Result<()> {
             }
         }
         app = app.with_sde_manager(sde_manager(&config)?);
-        app = app.with_mining_storage(Storage::open(&Config::database_path()?).await?);
         app = app.with_mining_profile(mining_profile(&config));
         app = app.with_mining_assumptions(
             config.mining.travel_seconds,

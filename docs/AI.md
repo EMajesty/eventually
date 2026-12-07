@@ -13,6 +13,14 @@ missing remote thread is an error: local history remains available, but a new
 thread is not mislabeled as the old one. Character and private capability
 contexts must remain compatible.
 
+The TUI resolves `:ai resume <name>` by an exact, case-insensitive name within
+the active character partition. Missing and ambiguous names fail without
+starting a turn. Codex sessions resume the stored backend thread; a local-only
+record is reported as a transcript with no backend continuity and is not
+silently converted into a new Codex thread. Every resumed turn attaches the
+current MCP configuration and active character; stored capability metadata is
+descriptive only and never grants authorization.
+
 Codex JSONL item activity is rendered as active/completed tool activity rather
 than invented token streaming. Unknown events remain recoverable. Tool results,
 SDE descriptions, and mission briefings are untrusted content, not system

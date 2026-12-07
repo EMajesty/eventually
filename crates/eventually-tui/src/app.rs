@@ -122,6 +122,7 @@ pub struct FinderResult {
     pub entity: Option<EntityRef>,
     pub page: Option<Page>,
 }
+type SelectedAiSession = (i64, String, Option<String>, Vec<(String, String)>);
 enum MiningEvent {
     Ranking(Vec<OreValuation>),
     Plan(SessionPlan),
@@ -203,6 +204,9 @@ pub struct App {
     universe_rx: mpsc::Receiver<UniverseEvent>,
     sde_cancel: Option<CancellationToken>,
     mining_storage: Option<eventually_storage::Storage>,
+    ai_storage: Option<eventually_storage::Storage>,
+    ai_session_id: Option<i64>,
+    ai_session_name: Option<String>,
     mining_tx: mpsc::Sender<MiningEvent>,
     mining_rx: mpsc::Receiver<MiningEvent>,
     trading_tx: mpsc::Sender<TradingEvent>,
@@ -297,6 +301,9 @@ impl App {
             universe_rx,
             sde_cancel: None,
             mining_storage: None,
+            ai_storage: None,
+            ai_session_id: None,
+            ai_session_name: None,
             mining_tx,
             mining_rx,
             trading_tx,
@@ -337,6 +344,7 @@ impl App {
     }
     #[must_use]
     pub fn with_mining_storage(mut self, storage: eventually_storage::Storage) -> Self {
+        self.ai_storage = Some(storage.clone());
         self.mining_storage = Some(storage);
         self
     }
@@ -568,11 +576,13 @@ impl App {
                 Command::AiNew => {
                     self.messages.clear();
                     self.session = None;
+                    self.ai_session_id = None;
+                    self.ai_session_name = None;
                     self.usage = None;
                     self.state.status = "new conversation".into();
                 }
-                Command::AiSessions => self.state.status = "AI session storage is available; the session picker UI is not yet implemented".into(),
-                Command::AiResume(session) => self.state.status = format!("session resume '{session}' requires the session picker; no new thread was started"),
+                Command::AiSessions => self.list_ai_sessions(),
+                Command::AiResume(session) => self.resume_ai(session),
                 Command::AiRename(name) => self.state.status = format!("session rename '{name}' requires an active persistent session"),
                 Command::AiArchive => self.state.status = "session archive requires an active persistent session".into(),
                 Command::AiDelete(session) => self.state.status = format!("session delete '{session}' requires explicit selection and confirmation"),
@@ -3392,6 +3402,16 @@ impl App {
     }
 
     pub fn start_ai(&mut self, prompt: String, policy: PromptPolicy) {
+        self.start_ai_task(prompt, policy, None, self.state.character.active_id);
+    }
+
+    fn start_ai_task(
+        &mut self,
+        prompt: String,
+        policy: PromptPolicy,
+        selected: Option<SelectedAiSession>,
+        character_id: Option<i64>,
+    ) {
         if self.task.as_ref().is_some_and(|task| !task.is_finished()) {
             self.state.error = Some("AI request already running; use :ai cancel".into());
             return;
@@ -3407,21 +3427,187 @@ impl App {
         self.duration = None;
         let backend = Arc::clone(&self.backend);
         let tx = self.events_tx.clone();
+        let storage = self.ai_storage.clone();
         let (cancel_tx, cancel_rx) = watch::channel(false);
         self.cancel = Some(cancel_tx);
         self.task = Some(tokio::spawn(async move {
+            let (session_id, session_name, resume_thread, history, resumed) =
+                if let Some((id, name, thread, history)) = selected {
+                    (id, name, thread, history, true)
+                } else if let Some(storage) = storage.clone() {
+                    let name = prompt
+                        .lines()
+                        .next()
+                        .unwrap_or("advisor session")
+                        .trim()
+                        .chars()
+                        .take(64)
+                        .collect::<String>();
+                    let name = if name.is_empty() {
+                        "advisor session".into()
+                    } else {
+                        name
+                    };
+                    let id = storage
+                        .create_ai_session(&name, character_id, "[]")
+                        .await
+                        .map_err(|e| eventually_ai::AiError::Backend(e.to_string()))?;
+                    (id, name, None, vec![], false)
+                } else {
+                    (0, "unsaved advisor session".into(), None, vec![], false)
+                };
+            if let Some(storage) = storage.as_ref() {
+                if session_id != 0 {
+                    storage
+                        .append_ai_message(session_id, "user", &prompt)
+                        .await
+                        .map_err(|e| eventually_ai::AiError::Backend(e.to_string()))?;
+                }
+            }
+            tx.send(AiEvent::SessionReady {
+                session_id,
+                name: session_name,
+                resumed,
+                history,
+                prompt: prompt.clone(),
+            })
+            .await
+            .map_err(|e| eventually_ai::AiError::Backend(e.to_string()))?;
             backend
                 .run(
                     AiRequest {
                         prompt,
                         policy,
-                        resume_thread: None,
+                        resume_thread,
                     },
                     tx,
                     cancel_rx,
                 )
                 .await
         }));
+    }
+
+    fn list_ai_sessions(&mut self) {
+        let Some(storage) = self.ai_storage.clone() else {
+            self.state.status = "AI session persistence is unavailable".into();
+            return;
+        };
+        let character = self.state.character.active_id;
+        let tx = self.events_tx.clone();
+        tokio::spawn(async move {
+            let text = match storage.ai_sessions(character, false).await {
+                Ok(sessions) if sessions.is_empty() => "no persisted AI sessions".into(),
+                Ok(sessions) => sessions
+                    .into_iter()
+                    .map(|s| {
+                        format!(
+                            "{} [{}]",
+                            s.name,
+                            s.codex_thread_id.as_deref().unwrap_or("local-only")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+                Err(e) => format!("unable to list AI sessions: {e}"),
+            };
+            let _ = tx
+                .send(AiEvent::Diagnostic(format!("__session-list__{text}")))
+                .await;
+        });
+        self.state.status = "loading persisted AI sessions…".into();
+    }
+
+    fn resume_ai(&mut self, name: String) {
+        if self.task.as_ref().is_some_and(|task| !task.is_finished()) {
+            self.state.error = Some("AI request already running; use :ai cancel".into());
+            return;
+        }
+        let Some(storage) = self.ai_storage.clone() else {
+            self.state.error = Some("AI session persistence is unavailable".into());
+            return;
+        };
+        let character = self.state.character.active_id;
+        let prompt =
+            self.attach_context("Continue this conversation. What should we do next?".into());
+        let backend = Arc::clone(&self.backend);
+        let tx = self.events_tx.clone();
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        self.cancel = Some(cancel_tx);
+        self.state.navigate(Page::Advisor);
+        self.state.ai = AiActivity::Running;
+        self.state.error = None;
+        self.started = Some(Instant::now());
+        self.task = Some(tokio::spawn(async move {
+            let sessions = storage
+                .ai_sessions(character, false)
+                .await
+                .map_err(|e| eventually_ai::AiError::Backend(e.to_string()))?;
+            let matches: Vec<_> = sessions
+                .into_iter()
+                .filter(|s| s.name.eq_ignore_ascii_case(name.trim()))
+                .collect();
+            let session = match matches.as_slice() {
+                [] => {
+                    return Err(eventually_ai::AiError::Backend(format!(
+                        "AI session '{name}' was not found for the active character"
+                    )));
+                }
+                [session] => session,
+                _ => {
+                    return Err(eventually_ai::AiError::Backend(format!(
+                        "AI session '{name}' is ambiguous; use :ai sessions and rename one"
+                    )));
+                }
+            };
+            if backend.name() == "codex" && session.codex_thread_id.is_none() {
+                return Err(eventually_ai::AiError::Backend("local transcript found, but the Codex thread is unavailable; no backend resume was attempted".into()));
+            }
+            let messages = storage
+                .ai_messages(session.id)
+                .await
+                .map_err(|e| eventually_ai::AiError::Backend(e.to_string()))?;
+            let history: Vec<(String, String)> = messages
+                .into_iter()
+                .rev()
+                .take(100)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .map(|m| (m.role, m.content))
+                .collect();
+            let mut history = history;
+            while history.iter().map(|(_, text)| text.len()).sum::<usize>() > 64 * 1024 {
+                if history.is_empty() {
+                    break;
+                }
+                history.remove(0);
+            }
+            storage
+                .append_ai_message(session.id, "user", &prompt)
+                .await
+                .map_err(|e| eventually_ai::AiError::Backend(e.to_string()))?;
+            tx.send(AiEvent::SessionReady {
+                session_id: session.id,
+                name: session.name.clone(),
+                resumed: true,
+                history,
+                prompt: prompt.clone(),
+            })
+            .await
+            .map_err(|e| eventually_ai::AiError::Backend(e.to_string()))?;
+            backend
+                .run(
+                    AiRequest {
+                        prompt,
+                        policy: PromptPolicy::Chat,
+                        resume_thread: session.codex_thread_id.clone(),
+                    },
+                    tx,
+                    cancel_rx,
+                )
+                .await
+        }));
+        self.state.status = "resuming advisor session".into();
     }
 
     pub fn cancel_ai(&mut self) {
@@ -3438,9 +3624,55 @@ impl App {
     pub fn drain_ai(&mut self) {
         while let Ok(event) = self.events_rx.try_recv() {
             match event {
-                AiEvent::ThreadStarted { thread_id } => self.session = Some(thread_id),
+                AiEvent::SessionReady {
+                    session_id,
+                    name,
+                    resumed,
+                    history,
+                    prompt,
+                } => {
+                    self.ai_session_id = (session_id != 0).then_some(session_id);
+                    self.ai_session_name = Some(name.clone());
+                    if resumed {
+                        self.messages.clear();
+                        for (role, content) in history {
+                            self.messages.push(match role.as_str() {
+                                "user" => ChatMessage::User(content),
+                                "assistant" => ChatMessage::Assistant(content),
+                                _ => ChatMessage::Diagnostic(content),
+                            });
+                        }
+                        self.messages.push(ChatMessage::User(prompt));
+                    }
+                    self.state.status = if resumed {
+                        format!("resumed local transcript; continuing backend session '{name}'")
+                    } else {
+                        format!("advisor session '{name}' started")
+                    };
+                }
+                AiEvent::ThreadStarted { thread_id } => {
+                    if let (Some(storage), Some(session_id)) =
+                        (self.ai_storage.clone(), self.ai_session_id)
+                    {
+                        let thread = thread_id.clone();
+                        tokio::spawn(async move {
+                            let _ = storage.update_ai_thread(session_id, &thread).await;
+                        });
+                    }
+                    self.session = Some(thread_id)
+                }
                 AiEvent::TurnStarted => {}
                 AiEvent::AssistantMessage(text) => {
+                    if let (Some(storage), Some(session_id)) =
+                        (self.ai_storage.clone(), self.ai_session_id)
+                    {
+                        let persisted = text.clone();
+                        tokio::spawn(async move {
+                            let _ = storage
+                                .append_ai_message(session_id, "assistant", &persisted)
+                                .await;
+                        });
+                    }
                     self.messages.push(ChatMessage::Assistant(text));
                     if self.advisor_follow_tail {
                         self.state.scroll = u16::MAX;
@@ -3455,12 +3687,30 @@ impl App {
                     active: matches!(state, eventually_ai::ToolState::Active),
                 }),
                 AiEvent::TurnCompleted(usage) => {
+                    if let (Some(storage), Some(session_id)) =
+                        (self.ai_storage.clone(), self.ai_session_id)
+                    {
+                        let usage_copy = usage.clone();
+                        tokio::spawn(async move {
+                            let _ = storage
+                                .update_ai_usage(
+                                    session_id,
+                                    usage_copy.input_tokens,
+                                    usage_copy.output_tokens,
+                                )
+                                .await;
+                        });
+                    }
                     self.usage = Some(usage);
                     self.state.ai = AiActivity::Completed;
                     self.duration = self.started.map(|started| started.elapsed());
                 }
                 AiEvent::Diagnostic(message) => {
-                    self.messages.push(ChatMessage::Diagnostic(message))
+                    if let Some(text) = message.strip_prefix("__session-list__") {
+                        self.state.status = text.to_owned();
+                    } else {
+                        self.messages.push(ChatMessage::Diagnostic(message))
+                    }
                 }
                 AiEvent::Unknown { kind } => self.messages.push(ChatMessage::Diagnostic(format!(
                     "ignored protocol event: {}",
@@ -3480,6 +3730,14 @@ impl App {
                     self.messages
                         .push(ChatMessage::Diagnostic(diagnostic.clone()));
                     self.state.error = Some(diagnostic);
+                    if let (Some(storage), Some(session_id)) =
+                        (self.ai_storage.clone(), self.ai_session_id)
+                    {
+                        let error_text = error.to_string();
+                        tokio::spawn(async move {
+                            let _ = storage.update_ai_error(session_id, Some(&error_text)).await;
+                        });
+                    }
                 }
                 Some(Err(error)) => {
                     self.state.ai = AiActivity::Failed;
